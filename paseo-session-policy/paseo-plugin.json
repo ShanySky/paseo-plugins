@@ -1,0 +1,15 @@
+{
+  "id": "paseo-session-policy",
+  "name": "Paseo Session Policy",
+  "description": "Applies default Paseo session policies: auto-detaches cross-workspace non-background child agents while keeping same-workspace child ownership, blocks Paseo worktree workspaces while preserving terminal git worktree usage, injects tiered subagent routing, agy interrupt revive, and interrupt collaboration guidance, and exposes mark_agent_read with error/permission attention protection.",
+  "translations": {
+    "zh-CN": {
+      "name": "Paseo 会话策略",
+      "description": "提供 Paseo 会话默认策略：仅跨工作区新建交互会话后自动脱离父子关系（同工作区临时子代理保留父子关系）、默认拒绝绑定 worktree 的 Paseo 工作区（保留终端 git worktree add）、注入子代理分层分流/agy 中断 revive/interrupt 协作提醒，并提供带 error 与 permission 红点保护的 mark_agent_read 标记已读工具。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.2"
+  }
+}

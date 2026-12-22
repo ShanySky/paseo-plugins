@@ -1,0 +1,15 @@
+{
+  "id": "codex-usage",
+  "name": "Codex Usage",
+  "description": "Low-frequency on-demand Codex quota monitor reading local ~/.codex/auth.json for https://chatgpt.com/backend-api/wham/usage with proxy compatibility, 12-minute caching, and zero-retry fallback to ~/.codex/sessions/.",
+  "translations": {
+    "zh-CN": {
+      "name": "Codex 额度监控",
+      "description": "不依赖 Magpie 的独立低频 Codex 额度插件：读取本机 ~/.codex/auth.json 按需查询 chatgpt.com/backend-api/wham/usage（兼容系统代理与代理环境变量），内置 12 分钟缓存防风控，异常时零重试降级读取 ~/.codex/sessions/ 快照并引导重新 codex login。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.20.3"
+  }
+}

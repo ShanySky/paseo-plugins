@@ -1,0 +1,15 @@
+{
+  "id": "antigravity-light-theme",
+  "name": "Antigravity Light Theme",
+  "description": "Warm light theme palette modeled after the Antigravity desktop app.",
+  "translations": {
+    "zh-CN": {
+      "name": "Antigravity 浅色主题",
+      "description": "参考 Antigravity 桌面端浅色界面的暖米白配色主题（含主次字体色、侧边栏与陶土橙强调色）。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.2"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "agy-subagent-watcher",
+  "name": "AGY 子代理",
+  "description": "只读追踪并展示 Antigravity (AGY) 内部 invoke_subagent 子代理运行状态与执行步骤",
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.0"
+  }
+}

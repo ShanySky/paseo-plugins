@@ -1,0 +1,15 @@
+{
+  "id": "paseo-collab-guide",
+  "name": "Paseo Collab Guide",
+  "description": "Guides Paseo interactive agents on bounded autonomous cross-model collaboration (paseo-committee, paseo-advisor, paseo-handoff) without binding to specific profile names, while avoiding recursion on read-only advisor/committee subagents and aligning cleanly with paseo-session-policy.",
+  "translations": {
+    "zh-CN": {
+      "name": "Paseo 协作引导",
+      "description": "向 Paseo 交互式会话注入有界跨模型协作引导（paseo-committee / paseo-advisor / paseo-handoff 的主动触发条件、防递归与收敛退出、以及与会话底座策略的顺接），不硬绑定具体 Profile 名称，支持独立一键开关。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.2"
+  }
+}

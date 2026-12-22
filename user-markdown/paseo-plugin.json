@@ -1,0 +1,15 @@
+{
+  "id": "user-markdown",
+  "name": "User Markdown",
+  "description": "Beautifies sent user message bubbles and renders Markdown inside them without breaking quote annotations, plus a live Markdown preview pill in the composer.",
+  "translations": {
+    "zh-CN": {
+      "name": "用户消息 Markdown 美化",
+      "description": "在保留引用与评论显示的前提下美化已发出的用户消息气泡并渲染 Markdown，并在输入框旁提供实时 Markdown 预览。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.19.2"
+  }
+}
