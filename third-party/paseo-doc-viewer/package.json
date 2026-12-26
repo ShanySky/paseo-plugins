@@ -1,0 +1,68 @@
+{
+  "name": "paseo-doc-viewer",
+  "private": true,
+  "version": "0.8.1",
+  "description": "Read PDF and Office files, inspect spreadsheets and data, and send page or slide review notes to an agent.",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "paseo-plugin.json",
+    "OVERVIEW.md",
+    "NOTICE",
+    "LICENSE",
+    "assets/",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "client/",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc -p test/browser/tsconfig.json",
+    "test": "vitest run --dir test",
+    "fixtures": "node test/fixtures/make.ts",
+    "test:browser": "node test/browser/run.mjs",
+    "test:host": "node scripts/test-host.mjs"
+  },
+  "dependencies": {
+    "@hyzyla/pdfium": "^3.0.1",
+    "@types/node": "~22.20.8",
+    "fzstd": "^0.1.1",
+    "heic-decode": "^2.1.0",
+    "hyparquet": "^1.35.2",
+    "hyparquet-compressors": "^1.1.5",
+    "imagescript": "^4.4.2",
+    "libheif-js": "^1.23.7",
+    "mammoth": "^1.13.1",
+    "pngjs": "^7.0.0",
+    "ssf": "^0.11.2",
+    "utif2": "^4.1.0"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.13.0",
+    "@playwright/test": "^1.66.1",
+    "@tanstack/react-query": "^5.108.9",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "~19.2.0",
+    "@types/react-dom": "^19.1.9",
+    "esbuild": "^0.28.2",
+    "exceljs": "^4.4.0",
+    "jszip": "^3.10.2",
+    "paseo-plugin-devkit": "0.5.1",
+    "pdf-lib": "^1.17.1",
+    "react": "19.1.0",
+    "react-dom": "^19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "zod": "^4.4.3"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "^0.12.5",
+      "uuid": "^11.1.1"
+    }
+  }
+}
