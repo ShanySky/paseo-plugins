@@ -1,5 +1,6 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { Platform } from "react-native";
 import {
   USER_MARKDOWN_DEFAULTS,
   USER_MARKDOWN_SETTINGS,
@@ -11,6 +12,11 @@ import { UserMarkdownSettingsScreen } from "./client/settings-screen";
 import { installUserMessageMarkdown } from "./client/web";
 
 export default function contribute(client: PluginClientContext) {
+  // 移动端跳过客户端初始化与 DOM/UI 挂载，仅保留桌面/Web 完整功能
+  if (Platform.OS !== "web") {
+    return () => {};
+  }
+
   let currentPrefs: UserMarkdownPreferences = { ...USER_MARKDOWN_DEFAULTS };
   let disposed = false;
 

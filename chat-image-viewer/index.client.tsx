@@ -2,6 +2,7 @@ import { settingsRpc } from "@getpaseo/plugin";
 import type { PluginButtonIconProps, PluginButtonRegistration, PluginClientContext } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect } from "react";
+import { Platform } from "react-native";
 import { ChatImageViewerSettingsScreen } from "./client/settings-screen";
 import {
   bindPluginClient,
@@ -30,6 +31,11 @@ function HeaderImageIcon({ theme, size, color, ...rest }: PluginButtonIconProps)
 }
 
 export default function contribute(client: PluginClientContext) {
+  // 移动端跳过客户端初始化与订阅/UI 挂载，仅保留桌面/Web 完整功能
+  if (Platform.OS !== "web") {
+    return () => {};
+  }
+
   bindPluginClient(client);
 
   const headerButtons = new Map<string, PluginButtonRegistration>();
