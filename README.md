@@ -22,6 +22,17 @@
 | [`paseo-session-policy`](./paseo-session-policy) | Paseo 会话策略 | 跨工作区子会话自动脱离父子绑定、拦截 Paseo 托管 worktree、注入子代理分流/心跳协作规则，并提供 `mark_agent_read` 工具 | `>=0.19.2` |
 | [`paseo-collab-guide`](./paseo-collab-guide) | Paseo 协作引导 | 向交互式会话注入跨模型协作引导（`paseo-committee` / `paseo-advisor` / `paseo-handoff` 触发边界与防递归），支持开关切换 | `>=0.19.2` |
 
+## 第三方插件定制镜像（`third-party/`）
+
+以下 4 个插件基于社区开源插件跟踪上游更新，并包含面向移动端性能与交互体验的本地适配改造。各目录均保留原仓库 `LICENSE` / `NOTICE`，由本地同步脚本自动跟踪上游并镜像归档至此：
+
+| 插件目录 | 上游仓库 | 简介 |
+| :--- | :--- | :--- |
+| [`third-party/beautiful-chat`](./third-party/beautiful-chat) | [`ABorakati/beautiful-chat`](https://github.com/ABorakati/beautiful-chat) | 聊天界面美化与排版增强（含 iOS/Android 移动端视觉与分级回填适配） |
+| [`third-party/quote-notes`](./third-party/quote-notes) | [`xzthemeofsss/paseo-plugins`](https://github.com/xzthemeofsss/paseo-plugins) | 对话引用与批注笔记（含零轮询原生移动端 `/quote` 面板与入口适配） |
+| [`third-party/paseo-doc-viewer`](./third-party/paseo-doc-viewer) | [`nkwib/paseo-doc-viewer`](https://github.com/nkwib/paseo-doc-viewer) | 工作区文档预览器（含移动端适配与服务端 `docs.any` 探测缓存） |
+| [`third-party/agent-usage-plugin`](./third-party/agent-usage-plugin) | [`CasonMo/paseo-agent-usage`](https://github.com/CasonMo/paseo-agent-usage) | 多 Agent 用量统计与报表（含移动端适配与服务端缓存/扫描节流优化） |
+
 ---
 
 ## 安装方式
