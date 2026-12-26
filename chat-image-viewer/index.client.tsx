@@ -31,10 +31,7 @@ function HeaderImageIcon({ theme, size, color, ...rest }: PluginButtonIconProps)
 }
 
 export default function contribute(client: PluginClientContext) {
-  // 移动端跳过客户端初始化与订阅/UI 挂载，仅保留桌面/Web 完整功能
-  if (Platform.OS !== "web") {
-    return () => {};
-  }
+  const isWeb = Platform.OS === "web";
 
   bindPluginClient(client);
 
@@ -44,10 +41,14 @@ export default function contribute(client: PluginClientContext) {
   const openViewerForWorkspace = (workspaceId: string) => {
     markWorkspaceActive(workspaceId);
     syncFocusedAgentFromLayout(client, workspaceId);
-    client.workspaceLayout(workspaceId).open(
-      { panelId: "viewer" },
-      { placement: { type: "beside" } },
-    );
+    if (isWeb) {
+      client.workspaceLayout(workspaceId).open(
+        { panelId: "viewer" },
+        { placement: { type: "beside" } },
+      );
+    } else {
+      client.openPanel("viewer", { workspaceId, location: "workspace" });
+    }
   };
 
   const trackWorkspace = (workspaceId: string) => {
@@ -173,12 +174,14 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
-  void syncWorkspaces();
+  if (isWeb) {
+    void syncWorkspaces();
+  }
 
   const stopEvents = client.subscribe(viewerEventsSubscription, {}, (event) => {
-    if (event.type === "workspace_created" && event.workspaceId) {
+    if (isWeb && event.type === "workspace_created" && event.workspaceId) {
       trackWorkspace(event.workspaceId);
-    } else if (event.type === "workspace_archived" && event.workspaceId) {
+    } else if (isWeb && event.type === "workspace_archived" && event.workspaceId) {
       untrackWorkspace(event.workspaceId);
     } else if ((event.type === "turn_before" || event.type === "turn_after") && event.workspaceId) {
       if (getWorkspaceImagesCache(event.workspaceId).length > 0) {
@@ -187,7 +190,7 @@ export default function contribute(client: PluginClientContext) {
     }
   });
 
-  const stopWebBridge = installWebImageBridge({
+  const stopWebBridge = isWeb ? installWebImageBridge({
     getActiveContext(agentIdHint) {
       const workspaceId = resolveTargetWorkspaceId(client, headerButtons.keys(), agentIdHint);
       if (!workspaceId) return { workspaceId: null, agentId: null };
@@ -209,7 +212,7 @@ export default function contribute(client: PluginClientContext) {
         agentId,
       });
     },
-  });
+  }) : () => {};
 
   return () => {
     disposed = true;
