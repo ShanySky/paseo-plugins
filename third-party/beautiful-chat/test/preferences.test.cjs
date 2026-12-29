@@ -571,3 +571,25 @@ test("expandFailedTools defaults to false and persists changes", async () => {
   await second.initializeEnhancerPreferences(server.rpc);
   assert.equal(second.getEnhancerPreferences().expandFailedTools, true);
 });
+
+test("language defaults to auto and persists across clients", async () => {
+  const server = host();
+  const first = harness("web").preferences;
+  await first.initializeEnhancerPreferences(server.rpc);
+  assert.equal(first.getEnhancerPreferences().language, "auto");
+
+  for (const language of ["zh-CN", "en", "auto"]) {
+    await first.updateEnhancerPreferences({ language });
+    assert.equal(first.getEnhancerPreferences().language, language);
+  }
+
+  await first.updateEnhancerPreferences({ language: "zh-CN" });
+  const second = harness("ios").preferences;
+  await second.initializeEnhancerPreferences(server.rpc);
+  assert.equal(second.getEnhancerPreferences().language, "zh-CN");
+
+  assert.throws(() => first.updateEnhancerPreferences({ language: "fr" }));
+
+  await second.resetEnhancerPreferences();
+  assert.equal(second.getEnhancerPreferences().language, "auto");
+});

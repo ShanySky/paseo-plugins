@@ -188,19 +188,18 @@ function isNativeMobileRuntime(): boolean {
 // ponytail: scan at most 1,000 entries on web (60 on mobile). Keep unmatched cards visible beyond this limit.
 type NoteItem = (item: { type: string; items?: unknown }, timestamp: string, seq?: number) => void;
 
-/** Reads older pages until this scan finds a checklist. */
+/** Collect older snapshots for suppression even when the newest list is on the first page. */
 async function backfill(paseo: PaseoApi, agentId: string, live: () => boolean, note: NoteItem): Promise<boolean> {
   const isNative = isNativeMobileRuntime();
   const pageSize = isNative ? 60 : 200;
   const maxPages = isNative ? 1 : 5;
   const timeline = paseo.agents.ref(agentId).timeline;
   let page = await timeline.refetch({ direction: "tail", limit: pageSize });
-  for (let pages = 1, found = false; live(); pages++) {
+  for (let pages = 1; live(); pages++) {
     for (const entry of page.entries) {
       note(entry.item, entry.timestamp, entry.seqEnd);
-      if (entry.item.type === "todo") found = true;
     }
-    if (found || !page.hasOlder) return !found;
+    if (!page.hasOlder) return true;
     if (!page.startCursor || pages >= maxPages) return false;
     page = await timeline.refetch({ direction: "before", cursor: page.startCursor, limit: pageSize });
   }

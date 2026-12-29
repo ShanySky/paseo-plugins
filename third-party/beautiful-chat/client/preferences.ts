@@ -16,6 +16,8 @@ export const ACCENT_PRESETS = {
   rose: "#f43f5e",
 } as const;
 
+export type SettingsLanguagePreference = "auto" | "zh-CN" | "en";
+
 /** `"custom"` follows `accentCustomColor`, which the picker edits. */
 export type AccentPreset = keyof typeof ACCENT_PRESETS | "custom";
 /** `custom` uses `customUiFont`. */
@@ -86,6 +88,8 @@ export const BOLD_COLOR_PRESETS = {
 export type BoldColorPreset = keyof typeof BOLD_COLOR_PRESETS | "custom";
 
 export interface EnhancerPreferences {
+  /** Display language for the settings screen and its live preview. */
+  language: SettingsLanguagePreference;
   accent: AccentPreset;
   uiFont: UiFontPreference;
   /** A CSS font-family, read only when `uiFont` is `custom`. */
@@ -174,6 +178,7 @@ export interface EnhancerPreferences {
 const STORAGE_KEY = "paseo/beautiful-chat/preferences/v1";
 
 export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
+  language: "auto",
   accent: "host",
   uiFont: "inter",
   customUiFont: "",

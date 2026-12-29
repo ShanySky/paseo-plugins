@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useFrostedGlass } from "./components/frosted";
 import { usePointerGlow } from "./components/glow";
@@ -10,117 +10,137 @@ import { ToolCallout } from "./components/tool-callouts";
 import { UserMessage } from "./components/user-message";
 import { radius, type ExtendedThemeTokens } from "./components/theme-tokens";
 import type { EnhancerPreferences } from "./preferences";
+import { getSettingsCopy, type SettingsCopy } from "./settings-i18n";
 import { toolCardStartsExpanded } from "./tool-collapse";
 import { reasoningStartsExpanded, useHostAutoExpandReasoning } from "./reasoning-collapse";
 import type { ReasoningTraceData, TaskListData, ToolCalloutData } from "../shared/contracts";
 
-const REASONING: ReasoningTraceData = {
-  id: "settings-reasoning",
-  agentModel: "",
-  durationMs: 0,
-  totalTokens: 128,
-  status: "completed",
-  steps: [{
-    id: "read",
-    number: 1,
-    title: "Review the layout",
-    status: "completed",
-    content: "I will keep the text clear and the code easy to read.",
-  }],
-};
-
-const BASH: ToolCalloutData = {
-  id: "settings-bash",
-  tool: "bash",
-  title: "Check types",
-  status: "running",
-  command: "npm run typecheck",
-  shell: {
-    command: "npm run typecheck",
-    stdout: "> tsc --noEmit\nChecking source files…",
-  },
-};
-
-const CHECKLIST: TaskListData = {
-  id: "settings-checklist",
-  phaseName: "Plan",
-  tasks: [
-    { id: "layout", title: "Review the layout", phase: "Review", status: "completed" },
-    { id: "types", title: "Check the types", phase: "Check", status: "in_progress" },
-  ],
-};
-
-const REPLY = [
-  "## Ready to review",
-  "",
-  "The `theme` follows your settings.",
-  "",
-  "- Clear text",
-  "- Code with the selected font",
-  "",
-  "```typescript",
-  "const ready = x => x !== null;",
-  "```",
-].join("\n");
-
 export function SettingsPreview({
   preferences,
   tokens,
+  copy: providedCopy,
 }: {
   preferences: EnhancerPreferences;
   tokens: ExtendedThemeTokens;
+  copy?: SettingsCopy;
 }) {
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
   const hostAutoExpand = useHostAutoExpandReasoning();
   const reasoningExpanded = reasoningStartsExpanded(preferences, hostAutoExpand);
+  const copy = useMemo(
+    () => providedCopy ?? getSettingsCopy(preferences.language).copy,
+    [providedCopy, preferences.language],
+  );
+  const reasoning = useMemo<ReasoningTraceData>(
+    () => ({
+      id: "settings-reasoning",
+      agentModel: "",
+      durationMs: 0,
+      totalTokens: 128,
+      status: "completed",
+      steps: [
+        {
+          id: "read",
+          number: 1,
+          title: copy.preview.reasoningTitle,
+          status: "completed",
+          content: copy.preview.reasoningContent,
+        },
+      ],
+    }),
+    [copy.preview.reasoningContent, copy.preview.reasoningTitle],
+  );
+  const bash = useMemo<ToolCalloutData>(
+    () => ({
+      id: "settings-bash",
+      tool: "bash",
+      title: copy.preview.bashTitle,
+      status: "running",
+      command: "npm run typecheck",
+      shell: {
+        command: "npm run typecheck",
+        stdout: copy.preview.bashStdout,
+      },
+    }),
+    [copy.preview.bashStdout, copy.preview.bashTitle],
+  );
+  const checklist = useMemo<TaskListData>(
+    () => ({
+      id: "settings-checklist",
+      phaseName: copy.preview.checklistPhase,
+      tasks: [
+        {
+          id: "layout",
+          title: copy.preview.taskReviewTitle,
+          phase: copy.preview.taskReviewPhase,
+          status: "completed",
+        },
+        {
+          id: "types",
+          title: copy.preview.taskTypesTitle,
+          phase: copy.preview.taskTypesPhase,
+          status: "in_progress",
+        },
+      ],
+    }),
+    [
+      copy.preview.checklistPhase,
+      copy.preview.taskReviewPhase,
+      copy.preview.taskReviewTitle,
+      copy.preview.taskTypesPhase,
+      copy.preview.taskTypesTitle,
+    ],
+  );
   const textStyle = { color: tokens.foregroundMuted, fontFamily: tokens.fontUi };
   return (
     <View testID="settings-preview" style={[styles.panel, { borderColor: tokens.borderSubtle, backgroundColor: tokens.surface1 }]}>
       <View style={[styles.header, { borderBottomColor: tokens.borderSubtle }]}>
-        <Text accessibilityRole="header" style={[styles.title, { color: tokens.foreground, fontFamily: tokens.fontUi }]}>Preview</Text>
-        <Text style={[styles.description, textStyle]}>Sample conversation. Changes appear here immediately.</Text>
+        <Text accessibilityRole="header" style={[styles.title, { color: tokens.foreground, fontFamily: tokens.fontUi }]}>
+          {copy.preview.title}
+        </Text>
+        <Text style={[styles.description, textStyle]}>{copy.preview.description}</Text>
       </View>
       <View style={styles.conversation}>
         {preferences.enhancedUserBubble ? (
           <UserMessage
-            text="Review **readability** in `theme.ts` and suggest improvements."
+            text={copy.preview.userPrompt}
             tokens={tokens}
             foldAfterLines={preferences.promptFoldLimit}
             markdown={preferences.userMarkdown}
             variant={preferences.userBubbleVariant}
           />
         ) : (
-          <Text style={[styles.note, textStyle]}>Paseo draws the prompt with its own bubble.</Text>
+          <Text style={[styles.note, textStyle]}>{copy.preview.hostPromptNote}</Text>
         )}
         <ReasoningTrace
           key={`reasoning-${reasoningExpanded}`}
-          data={REASONING}
+          data={reasoning}
           tokens={tokens}
           defaultExpanded={reasoningExpanded}
         />
         <ToolCallout
           key={`tool-${preferences.expandWhileRunning}-${preferences.expandFailedTools}-${preferences.collapseTools.join(",")}-${preferences.collapseLineLimit}`}
-          data={BASH}
+          data={bash}
           tokens={tokens}
-          defaultExpanded={toolCardStartsExpanded(BASH, preferences)}
+          defaultExpanded={toolCardStartsExpanded(bash, preferences)}
         />
         <View style={styles.reply}>
           {preferences.assistantMarkdown ? (
             <MarkdownView
-              text={REPLY}
+              text={copy.preview.replyMarkdown}
               tokens={tokens}
               variant={preferences.markdownVariant}
               foldCodeAfter={preferences.codeFoldLimit}
             />
           ) : (
-            <Text style={[styles.note, textStyle]}>Paseo draws the reply. Enable Assistant markdown to preview its styles.</Text>
+            <Text style={[styles.note, textStyle]}>{copy.preview.hostReplyNote}</Text>
           )}
         </View>
         <View>
-          <Text style={[styles.label, textStyle]}>Checklist</Text>
-          <TaskList data={CHECKLIST} tokens={tokens} />
+          <Text style={[styles.label, textStyle]}>{copy.preview.checklistLabel}</Text>
+          <TaskList data={checklist} tokens={tokens} />
         </View>
       </View>
     </View>

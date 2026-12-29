@@ -13,6 +13,7 @@ import {
   type ExtendedThemeTokens,
 } from "./components/theme-tokens";
 import { SettingsPreview } from "./settings-preview";
+import { getSettingsCopy, type SettingsCopy } from "./settings-i18n";
 import {
   ACCENT_PRESETS,
   TEXT_SIZE_OPTIONS,
@@ -33,36 +34,35 @@ import {
   type LineSpacingPreference,
   type MarkdownVariantPreference,
   type PromptFoldLimit,
+  type SettingsLanguagePreference,
   type UserBubbleVariantPreference,
   type UiFontPreference,
 } from "./preferences";
 
-const ACCENT_OPTIONS: ReadonlyArray<{ id: AccentPreset; label: string }> = [
-  { id: "host", label: "Paseo theme" },
-  { id: "jade", label: "Jade" },
-  { id: "violet", label: "Violet" },
-  { id: "amber", label: "Amber" },
-  { id: "rose", label: "Rose" },
-];
-const MARK_COLOUR_OPTIONS: ReadonlyArray<{ value: MarkColorPreset; label: string; color: string | null }> = [
-  { value: "default", label: "Default", color: null },
-  { value: "yellow", label: "Yellow", color: MARK_COLOR_PRESETS.yellow },
-  { value: "green", label: "Mint", color: MARK_COLOR_PRESETS.green },
-  { value: "blue", label: "Sky", color: MARK_COLOR_PRESETS.blue },
-  { value: "pink", label: "Rose", color: MARK_COLOR_PRESETS.pink },
-  { value: "orange", label: "Peach", color: MARK_COLOR_PRESETS.orange },
+const LANGUAGE_ORDER: ReadonlyArray<SettingsLanguagePreference> = ["auto", "zh-CN", "en"];
+const ACCENT_ORDER: ReadonlyArray<Exclude<AccentPreset, "custom">> = ["host", "jade", "violet", "amber", "rose"];
+const MARK_COLOUR_ORDER: ReadonlyArray<{ value: Exclude<MarkColorPreset, "custom">; color: string | null }> = [
+  { value: "default", color: null },
+  { value: "yellow", color: MARK_COLOR_PRESETS.yellow },
+  { value: "green", color: MARK_COLOR_PRESETS.green },
+  { value: "blue", color: MARK_COLOR_PRESETS.blue },
+  { value: "pink", color: MARK_COLOR_PRESETS.pink },
+  { value: "orange", color: MARK_COLOR_PRESETS.orange },
 ];
 
 /** The accent swatch resolves against the live theme, so it is built per render. */
-function boldColourOptions(accent: string): ReadonlyArray<{ value: BoldColorPreset; label: string; color: string | null }> {
+function boldColourOptions(
+  accent: string,
+  copy: SettingsCopy,
+): ReadonlyArray<{ value: BoldColorPreset; label: string; color: string | null }> {
   return [
-    { value: "inherit", label: "Inherit", color: null },
-    { value: "accent", label: "Accent", color: accent },
-    { value: "rose", label: "Rose", color: BOLD_COLOR_PRESETS.rose },
-    { value: "orange", label: "Orange", color: BOLD_COLOR_PRESETS.orange },
-    { value: "green", label: "Green", color: BOLD_COLOR_PRESETS.green },
-    { value: "blue", label: "Blue", color: BOLD_COLOR_PRESETS.blue },
-    { value: "violet", label: "Violet", color: BOLD_COLOR_PRESETS.violet },
+    { value: "inherit", label: copy.boldColor.options.inherit, color: null },
+    { value: "accent", label: copy.boldColor.options.accent, color: accent },
+    { value: "rose", label: copy.boldColor.options.rose, color: BOLD_COLOR_PRESETS.rose },
+    { value: "orange", label: copy.boldColor.options.orange, color: BOLD_COLOR_PRESETS.orange },
+    { value: "green", label: copy.boldColor.options.green, color: BOLD_COLOR_PRESETS.green },
+    { value: "blue", label: copy.boldColor.options.blue, color: BOLD_COLOR_PRESETS.blue },
+    { value: "violet", label: copy.boldColor.options.violet, color: BOLD_COLOR_PRESETS.violet },
   ];
 }
 
@@ -84,29 +84,9 @@ function hueToHex(hue: number): string {
   return `#${channel(0)}${channel(8)}${channel(4)}`;
 }
 
-const TOOL_GROUP_OPTIONS: ReadonlyArray<{ value: CollapsibleToolGroup; label: string }> = [
-  { value: "shell", label: "Shell and Git" },
-  { value: "write", label: "Writes" },
-  { value: "edit", label: "Edits" },
-  { value: "read", label: "Reads" },
-  { value: "other", label: "Other tools" },
-];
-const LINE_LIMIT_OPTIONS: ReadonlyArray<{ value: `${CollapseLineLimit}`; label: string }> = [
-  { value: "0", label: "Always" },
-  { value: "10", label: "Over 10 lines" },
-  { value: "20", label: "Over 20 lines" },
-  { value: "50", label: "Over 50 lines" },
-];
-const CODE_FOLD_OPTIONS: ReadonlyArray<{ value: `${CodeFoldLimit}`; label: string }> = [
-  { value: "0", label: "Never" },
-  { value: "30", label: "Over 30 lines" },
-  { value: "60", label: "Over 60 lines" },
-];
-const PROMPT_FOLD_OPTIONS: ReadonlyArray<{ value: `${PromptFoldLimit}`; label: string }> = [
-  { value: "0", label: "Never" },
-  { value: "15", label: "Over 15 lines" },
-  { value: "30", label: "Over 30 lines" },
-];
+const LINE_LIMIT_ORDER: ReadonlyArray<`${CollapseLineLimit}`> = ["0", "10", "20", "50"];
+const CODE_FOLD_ORDER: ReadonlyArray<`${CodeFoldLimit}`> = ["0", "30", "60"];
+const PROMPT_FOLD_ORDER: ReadonlyArray<`${PromptFoldLimit}`> = ["0", "15", "30"];
 const LINE_SPACING = { compact: 1, balanced: 1.15, spacious: 1.3 } as const;
 const TWO_COLUMN_WIDTH = 860;
 const PREVIEW_WIDTH = 380;
@@ -133,7 +113,19 @@ function Chip({ text, tokens }: { text: string; tokens: ExtendedThemeTokens }) {
  * stands in for a gradient, since the plugin sandbox admits no SVG to draw
  * one, and twenty-four steps read as continuous at chip width.
  */
-function ColourPicker({ hex, onChange, label, tokens }: { hex: string; onChange(hex: string): void; label: string; tokens: ExtendedThemeTokens }) {
+function ColourPicker({
+  hex,
+  onChange,
+  label,
+  copy,
+  tokens,
+}: {
+  hex: string;
+  onChange(hex: string): void;
+  label: string;
+  copy: SettingsCopy;
+  tokens: ExtendedThemeTokens;
+}) {
   const [draft, setDraft] = useState(hex);
   useEffect(() => setDraft(hex), [hex]);
   const valid = HEX_RE.test(draft);
@@ -150,7 +142,7 @@ function ColourPicker({ hex, onChange, label, tokens }: { hex: string; onChange(
             <Pressable
               key={hue}
               accessibilityRole="button"
-              accessibilityLabel={`${label}: hue ${hue} degrees`}
+              accessibilityLabel={copy.colourPicker.hueAccessibilityLabel(label, hue)}
               onPress={() => onChange(hueToHex(hue))}
               style={[styles.hueChip, { backgroundColor: hueToHex(hue) }]}
             />
@@ -160,7 +152,7 @@ function ColourPicker({ hex, onChange, label, tokens }: { hex: string; onChange(
       <View style={styles.hexRow}>
         <View style={[styles.swatch, { backgroundColor: valid ? draft : tokens.border }]} />
         <TextInput
-          accessibilityLabel={`${label} hex value`}
+          accessibilityLabel={copy.colourPicker.hexAccessibilityLabel(label)}
           value={draft}
           onChangeText={setDraft}
           onBlur={commit}
@@ -186,6 +178,7 @@ function SwatchRow<T extends string>({
   options,
   onChange,
   customColor,
+  copy,
   tokens,
 }: {
   title: string;
@@ -194,10 +187,11 @@ function SwatchRow<T extends string>({
   options: ReadonlyArray<{ value: T; label: string; color: string | null }>;
   onChange(value: T): void;
   customColor?: { hex: string; onChange(hex: string): void };
+  copy: SettingsCopy;
   tokens: ExtendedThemeTokens;
 }) {
   const allOptions = customColor
-    ? [...options, { value: "custom" as T, label: "Custom", color: customColor.hex }]
+    ? [...options, { value: "custom" as T, label: copy.colourPicker.customLabel, color: customColor.hex }]
     : options;
   return (
     <View style={[styles.row, { borderTopColor: tokens.borderSubtle }]}>
@@ -227,7 +221,7 @@ function SwatchRow<T extends string>({
         })}
       </View>
       {customColor && value === "custom" ? (
-        <ColourPicker hex={customColor.hex} onChange={customColor.onChange} label={title} tokens={tokens} />
+        <ColourPicker hex={customColor.hex} onChange={customColor.onChange} label={title} copy={copy} tokens={tokens} />
       ) : null}
     </View>
   );
@@ -321,6 +315,7 @@ function ToggleRow({
   title,
   description,
   chip,
+  disabledLabel,
   value,
   onChange,
   disabled,
@@ -329,6 +324,7 @@ function ToggleRow({
   title: string;
   description: string;
   chip?: string;
+  disabledLabel: string;
   value: boolean;
   onChange(next: boolean): void;
   disabled?: boolean;
@@ -336,7 +332,7 @@ function ToggleRow({
 }) {
   return (
     <View style={[styles.row, styles.toggleRow, { borderTopColor: tokens.borderSubtle }, disabled && styles.disabled]}>
-      <SettingText title={title} description={description} chip={disabled ? "Disabled" : chip} tokens={tokens} />
+      <SettingText title={title} description={description} chip={disabled ? disabledLabel : chip} tokens={tokens} />
       <Toggle value={value} onChange={onChange} label={title} disabled={disabled} tokens={tokens} />
     </View>
   );
@@ -382,6 +378,7 @@ function ChoiceRow<T extends string>({
   onChange,
   renderPreview,
   disabled = false,
+  disabledLabel,
   hint,
   tokens,
 }: {
@@ -392,12 +389,13 @@ function ChoiceRow<T extends string>({
   onChange(value: T): void;
   renderPreview?(value: T): React.ReactNode;
   disabled?: boolean;
+  disabledLabel?: string;
   hint?: string;
   tokens: ExtendedThemeTokens;
 }) {
   return (
     <View style={[styles.row, { borderTopColor: tokens.borderSubtle }, disabled && styles.disabled]}>
-      <SettingText title={title} description={description} chip={disabled ? "Disabled" : undefined} tokens={tokens} />
+      <SettingText title={title} description={description} chip={disabled ? disabledLabel : undefined} tokens={tokens} />
       <View style={styles.options}>
         {options.map((option) => {
           const selected = value === option.value;
@@ -509,10 +507,11 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
   const preferences = useEnhancerPreferences();
   const storageError = useEnhancerPreferencesError();
   const tokens = useThemeTokens(theme.colors, preferences);
+  const { locale, copy } = useMemo(() => getSettingsCopy(preferences.language), [preferences.language]);
   const [wide, setWide] = useState(false);
   const preview = (
     <View style={wide ? styles.previewColumn : styles.stackedPreview}>
-      <SettingsPreview preferences={preferences} tokens={tokens} />
+      <SettingsPreview preferences={preferences} tokens={tokens} copy={copy} />
     </View>
   );
 
@@ -527,48 +526,68 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
           Beautiful Chat
         </Text>
         <Text style={[styles.description, { color: tokens.foregroundMuted, fontFamily: tokens.fontUi }]}>
-          Changes save automatically on the selected host and apply to all its clients. Reload the
-          chat to update items already on screen.
+          {copy.introDescription}
         </Text>
         {storageError ? (
           <Text accessibilityRole="alert" style={[styles.description, { color: tokens.danger, fontFamily: tokens.fontUi }]}>
-            Preferences could not be saved or loaded: {storageError} Change the setting again to retry.
+            {copy.storageError(storageError)}
           </Text>
         ) : null}
       </View>
       <View style={[styles.columns, wide && styles.wideColumns]}>
         {!wide ? preview : null}
         <View style={[styles.settingsColumn, wide && styles.flexColumn]}>
-          <Section title="Appearance" tokens={tokens}>
+          <Section title={copy.sections.general} tokens={tokens}>
+            <ChoiceRow<SettingsLanguagePreference>
+              title={copy.language.title}
+              description={copy.language.description}
+              value={preferences.language}
+              options={LANGUAGE_ORDER.map((value) => ({
+                value,
+                label: copy.language.options[value],
+              }))}
+              hint={preferences.language === "auto" ? copy.language.followingHint(locale) : undefined}
+              onChange={(language) => updateEnhancerPreferences({ language })}
+              tokens={tokens}
+            />
+          </Section>
+
+          <Section title={copy.sections.appearance} tokens={tokens}>
             <SwatchRow<AccentPreset>
-              title="Accent colour"
-              description="Follow the Paseo theme, choose a colour, or mix your own."
+              title={copy.accent.title}
+              description={copy.accent.description}
               value={preferences.accent}
-              options={ACCENT_OPTIONS.map((option) => ({
-                value: option.id,
-                label: option.label,
-                color: option.id === "custom" ? null : (ACCENT_PRESETS[option.id] ?? theme.colors.accent),
+              options={ACCENT_ORDER.map((id) => ({
+                value: id,
+                label: copy.accent.options[id],
+                color: ACCENT_PRESETS[id] ?? theme.colors.accent,
               }))}
               customColor={{
                 hex: preferences.accentCustomColor,
                 onChange: (accentCustomColor) => updateEnhancerPreferences({ accentCustomColor }),
               }}
               onChange={(accent) => updateEnhancerPreferences({ accent })}
+              copy={copy}
               tokens={tokens}
             />
             <ToggleRow
-              title="Use Paseo fonts"
-              description="Use the fonts and Code size from Paseo's Appearance settings. Empty font settings keep your choices below."
-              chip="Desktop & web"
+              title={copy.hostFonts.title}
+              description={copy.hostFonts.description}
+              chip={copy.chips.desktopAndWeb}
+              disabledLabel={copy.chips.disabled}
               value={preferences.hostFonts}
               onChange={(hostFonts) => updateEnhancerPreferences({ hostFonts })}
               tokens={tokens}
             />
             <ChoiceRow<UiFontPreference>
-              title="Interface font"
-              description="Choose the font for prompts and card text. Custom takes any installed font family."
+              title={copy.uiFont.title}
+              description={copy.uiFont.description}
               value={preferences.uiFont}
-              options={[{ value: "inter", label: "Inter" }, { value: "system", label: "System" }, { value: "custom", label: "Custom" }]}
+              options={[
+                { value: "inter", label: copy.uiFont.options.inter },
+                { value: "system", label: copy.uiFont.options.system },
+                { value: "custom", label: copy.uiFont.options.custom },
+              ]}
               renderPreview={(value) => (
                 <Text
                   style={[
@@ -581,7 +600,7 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               )}
               hint={
                 preferences.hostFonts && preferences.uiFont !== "custom"
-                  ? "Paseo's interface font takes priority when it is set. A custom font takes priority over it."
+                  ? copy.uiFont.hostPriorityHint
                   : undefined
               }
               onChange={(uiFont) => updateEnhancerPreferences({ uiFont })}
@@ -589,7 +608,7 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
             />
             {preferences.uiFont === "custom" ? (
               <TextInput
-                accessibilityLabel="Custom interface font family"
+                accessibilityLabel={copy.uiFont.customAccessibilityLabel}
                 value={preferences.customUiFont}
                 maxLength={FONT_FAMILY_MAX_LENGTH}
                 onChangeText={(customUiFont) => updateEnhancerPreferences({ customUiFont })}
@@ -610,10 +629,14 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               />
             ) : null}
             <ChoiceRow<CodeFontPreference>
-              title="Code font"
-              description="The face for code, diffs, terminal output, and every other monospace surface. Ligatures join code symbols in code blocks only; Literal shows each symbol separately. Custom takes any installed font family."
+              title={copy.codeFont.title}
+              description={copy.codeFont.description}
               value={preferences.codeFont}
-              options={[{ value: "code", label: "Ligatures" }, { value: "plain", label: "Literal" }, { value: "custom", label: "Custom" }]}
+              options={[
+                { value: "code", label: copy.codeFont.options.code },
+                { value: "plain", label: copy.codeFont.options.plain },
+                { value: "custom", label: copy.codeFont.options.custom },
+              ]}
               renderPreview={(value) => (
                 <Text
                   style={[
@@ -634,7 +657,7 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               )}
               hint={
                 preferences.hostFonts && preferences.codeFont !== "custom"
-                  ? "Paseo's code font takes priority when it is set. A custom font takes priority over it."
+                  ? copy.codeFont.hostPriorityHint
                   : undefined
               }
               onChange={(codeFont) => updateEnhancerPreferences({ codeFont })}
@@ -642,7 +665,7 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
             />
             {preferences.codeFont === "custom" ? (
               <TextInput
-                accessibilityLabel="Custom code font family"
+                accessibilityLabel={copy.codeFont.customAccessibilityLabel}
                 value={preferences.customCodeFont}
                 maxLength={FONT_FAMILY_MAX_LENGTH}
                 onChangeText={(customCodeFont) => updateEnhancerPreferences({ customCodeFont })}
@@ -663,18 +686,25 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               />
             ) : null}
             <ChoiceRow<(typeof TEXT_SIZE_OPTIONS)[number]["value"]>
-              title="Text size"
-              description="Scale the text the plugin draws, from replies and code to callouts and badges."
+              title={copy.textSize.title}
+              description={copy.textSize.description}
               value={textSizeValue(preferences.textScale)}
-              options={TEXT_SIZE_OPTIONS}
+              options={TEXT_SIZE_OPTIONS.map((option) => ({
+                value: option.value,
+                label: copy.textSize.options[option.value],
+              }))}
               onChange={(textScale) => updateEnhancerPreferences({ textScale: Number(textScale) })}
               tokens={tokens}
             />
             <ChoiceRow<LineSpacingPreference>
-              title="Line spacing"
-              description="Compact keeps the original spacing. Balanced adds 15% and Spacious adds 30%."
+              title={copy.lineSpacing.title}
+              description={copy.lineSpacing.description}
               value={preferences.lineSpacing}
-              options={[{ value: "compact", label: "Compact" }, { value: "balanced", label: "Balanced" }, { value: "spacious", label: "Spacious" }]}
+              options={[
+                { value: "compact", label: copy.lineSpacing.options.compact },
+                { value: "balanced", label: copy.lineSpacing.options.balanced },
+                { value: "spacious", label: copy.lineSpacing.options.spacious },
+              ]}
               renderPreview={(value) => (
                 <View style={styles.spacingSample}>
                   {[0, 1, 2].map((line) => (
@@ -693,118 +723,141 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               tokens={tokens}
             />
             <ToggleRow
-              title="Frosted glass"
-              description="Blur card backgrounds where supported. Disable this setting for solid surfaces."
+              title={copy.frostedGlass.title}
+              description={copy.frostedGlass.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.frostedGlass}
               onChange={(frostedGlass) => updateEnhancerPreferences({ frostedGlass })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Pointer glow"
-              description="Show a soft light under the pointer on cards. Reduced motion disables this effect."
-              chip="Desktop & web"
+              title={copy.pointerGlow.title}
+              description={copy.pointerGlow.description}
+              chip={copy.chips.desktopAndWeb}
+              disabledLabel={copy.chips.disabled}
               value={preferences.pointerGlow}
               onChange={(pointerGlow) => updateEnhancerPreferences({ pointerGlow })}
               tokens={tokens}
             />
           </Section>
 
-          <Section title="Replies" tokens={tokens}>
+          <Section title={copy.sections.replies} tokens={tokens}>
             <ToggleRow
-              title="Assistant markdown"
-              description="Style headings, lists, code, and images. Disable this setting for Mermaid diagrams and Paseo's file-path links. On iOS, styled replies cannot be selected by dragging; use Copy, or disable this setting."
+              title={copy.assistantMarkdown.title}
+              description={copy.assistantMarkdown.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.assistantMarkdown}
               onChange={(assistantMarkdown) => updateEnhancerPreferences({ assistantMarkdown })}
               tokens={tokens}
             />
             <ChoiceRow<MarkdownVariantPreference>
-              title="Markdown style"
-              description="Choose more space, less space, or a code font."
+              title={copy.markdownVariant.title}
+              description={copy.markdownVariant.description}
               value={preferences.markdownVariant}
               disabled={!preferences.assistantMarkdown}
-              hint={!preferences.assistantMarkdown ? "Enable Assistant markdown to change the style." : undefined}
-              options={[{ value: "document", label: "Document" }, { value: "compact", label: "Compact" }, { value: "terminal", label: "Terminal" }]}
+              disabledLabel={copy.chips.disabled}
+              hint={!preferences.assistantMarkdown ? copy.markdownVariant.disabledHint : undefined}
+              options={[
+                { value: "document", label: copy.markdownVariant.options.document },
+                { value: "compact", label: copy.markdownVariant.options.compact },
+                { value: "terminal", label: copy.markdownVariant.options.terminal },
+              ]}
               renderPreview={(value) => (
                 <View style={[styles.markdownSample, { gap: value === "document" ? 8 : 4 }]}>
                   <Text style={[styles.sampleHeading, { color: tokens.foreground, fontFamily: value === "terminal" ? tokens.fontMono : tokens.fontUi, fontSize: value === "document" ? 16 : 12 }]}>
-                    {value === "terminal" ? "# Title" : "Title"}
+                    {value === "terminal" ? copy.markdownVariant.sampleTerminalHeading : copy.markdownVariant.sampleHeading}
                   </Text>
-                  <Text style={[styles.sampleBody, { color: tokens.foregroundMuted, fontFamily: value === "terminal" ? tokens.fontMono : tokens.fontUi, lineHeight: value === "document" ? 20 : 16 }]}>{"First line\nNext line"}</Text>
+                  <Text style={[styles.sampleBody, { color: tokens.foregroundMuted, fontFamily: value === "terminal" ? tokens.fontMono : tokens.fontUi, lineHeight: value === "document" ? 20 : 16 }]}>
+                    {copy.markdownVariant.sampleBody}
+                  </Text>
                 </View>
               )}
               onChange={(markdownVariant) => updateEnhancerPreferences({ markdownVariant })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Highlight marks"
-              description="Show ==text== in a reply as a marker highlight. Disable this setting to keep the equals signs as typed."
+              title={copy.markSyntax.title}
+              description={copy.markSyntax.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.markSyntax}
               onChange={(markSyntax) => updateEnhancerPreferences({ markSyntax })}
               tokens={tokens}
             />
             {preferences.markSyntax ? (
               <SwatchRow<MarkColorPreset>
-                title="Mark colour"
-                description="Choose the wash behind highlighted text."
+                title={copy.markColor.title}
+                description={copy.markColor.description}
                 value={preferences.markColor}
-                options={MARK_COLOUR_OPTIONS}
+                options={MARK_COLOUR_ORDER.map((option) => ({
+                  value: option.value,
+                  label: copy.markColor.options[option.value],
+                  color: option.color,
+                }))}
                 customColor={{
                   hex: preferences.markCustomColor,
                   onChange: (markCustomColor) => updateEnhancerPreferences({ markCustomColor }),
                 }}
                 onChange={(markColor) => updateEnhancerPreferences({ markColor })}
+                copy={copy}
                 tokens={tokens}
               />
             ) : null}
             <SwatchRow<BoldColorPreset>
-              title="Bold colour"
-              description="Choose the colour of bold text in a reply. Inherit keeps the surrounding text colour."
+              title={copy.boldColor.title}
+              description={copy.boldColor.description}
               value={preferences.boldColor}
-              options={boldColourOptions(tokens.accent)}
+              options={boldColourOptions(tokens.accent, copy)}
               customColor={{
                 hex: preferences.boldCustomColor,
                 onChange: (boldCustomColor) => updateEnhancerPreferences({ boldCustomColor }),
               }}
               onChange={(boldColor) => updateEnhancerPreferences({ boldColor })}
+              copy={copy}
               tokens={tokens}
             />
             <ChoiceRow<`${CodeFoldLimit}`>
-              title="Long code blocks"
-              description="Fold reply code blocks past the limit to their first ten lines. Copy keeps the whole block."
+              title={copy.codeFoldLimit.title}
+              description={copy.codeFoldLimit.description}
               value={`${preferences.codeFoldLimit}`}
-              options={CODE_FOLD_OPTIONS}
+              options={CODE_FOLD_ORDER.map((value) => ({
+                value,
+                label: copy.codeFoldLimit.options[value],
+              }))}
               onChange={(value) => updateEnhancerPreferences({ codeFoldLimit: Number(value) as CodeFoldLimit })}
               tokens={tokens}
             />
           </Section>
 
-          <Section title="Prompts" tokens={tokens}>
+          <Section title={copy.sections.prompts} tokens={tokens}>
             <ToggleRow
-              title="Enhanced prompt bubble"
-              description="Paseo removes pasted images before the plugin receives a prompt. Disable this setting for Paseo's bubble with images. On iOS, the bubble cannot be selected by dragging; use Copy, or disable this setting."
+              title={copy.enhancedUserBubble.title}
+              description={copy.enhancedUserBubble.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.enhancedUserBubble}
               onChange={(enhancedUserBubble) => updateEnhancerPreferences({ enhancedUserBubble })}
               tokens={tokens}
             />
             <ToggleRow
-              title="User Markdown"
-              description="Format sent prompts with headings, lists and code. Copy prompt keeps the original Markdown."
+              title={copy.userMarkdown.title}
+              description={copy.userMarkdown.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.userMarkdown}
               disabled={!preferences.enhancedUserBubble}
               onChange={(userMarkdown) => updateEnhancerPreferences({ userMarkdown })}
               tokens={tokens}
             />
             <ChoiceRow<UserBubbleVariantPreference>
-              title="Prompt bubble style"
-              description="Match prompts to the panel chrome, tint them with the accent, keep them minimal glass, or span the thread with a left rail."
+              title={copy.userBubbleVariant.title}
+              description={copy.userBubbleVariant.description}
               value={preferences.userBubbleVariant}
               disabled={!preferences.enhancedUserBubble}
-              hint={!preferences.enhancedUserBubble ? "Enable Enhanced prompt bubble to change the style." : undefined}
+              disabledLabel={copy.chips.disabled}
+              hint={!preferences.enhancedUserBubble ? copy.userBubbleVariant.disabledHint : undefined}
               options={[
-                { value: "glass", label: "Glass" },
-                { value: "panel", label: "Panel" },
-                { value: "accent", label: "Accent" },
-                { value: "rail", label: "Prompt rail" },
+                { value: "glass", label: copy.userBubbleVariant.options.glass },
+                { value: "panel", label: copy.userBubbleVariant.options.panel },
+                { value: "accent", label: copy.userBubbleVariant.options.accent },
+                { value: "rail", label: copy.userBubbleVariant.options.rail },
               ]}
               renderPreview={(value) => (
                 <View style={styles.bubbleSampleWrap}>
@@ -850,106 +903,125 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
               tokens={tokens}
             />
             <ToggleRow
-              title="Pop-in animation"
-              description="Launch newly sent prompt bubbles out of the composer with a springy wobble. Requires Enhanced prompt bubble."
+              title={copy.promptPopIn.title}
+              description={copy.promptPopIn.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.promptPopIn}
               onChange={(promptPopIn) => updateEnhancerPreferences({ promptPopIn })}
               tokens={tokens}
             />
             <ChoiceRow<`${PromptFoldLimit}`>
-              title="Long prompts"
-              description="Fold long prompts to their first eight lines and keep the whole text for Copy. Paseo's own bubble does not fold."
+              title={copy.promptFoldLimit.title}
+              description={copy.promptFoldLimit.description}
               value={`${preferences.promptFoldLimit}`}
-              options={PROMPT_FOLD_OPTIONS}
+              options={PROMPT_FOLD_ORDER.map((value) => ({
+                value,
+                label: copy.promptFoldLimit.options[value],
+              }))}
               onChange={(value) => updateEnhancerPreferences({ promptFoldLimit: Number(value) as PromptFoldLimit })}
               tokens={tokens}
             />
           </Section>
 
-          <Section title="Timeline" tokens={tokens}>
+          <Section title={copy.sections.timeline} tokens={tokens}>
             <MultiChoiceRow<CollapsibleToolGroup>
-              title="Collapse when finished"
-              description="Fold the selected tool groups after completion. Agent questions stay open, failed calls follow the toggle below, and each header still opens or closes its card."
+              title={copy.collapseTools.title}
+              description={copy.collapseTools.description}
               values={preferences.collapseTools}
-              options={TOOL_GROUP_OPTIONS}
+              options={COLLAPSIBLE_TOOL_GROUPS.map((value) => ({
+                value,
+                label: copy.collapseTools.options[value],
+              }))}
               onChange={(values) => updateEnhancerPreferences({ collapseTools: COLLAPSIBLE_TOOL_GROUPS.filter((group) => values.includes(group)) })}
               tokens={tokens}
             />
             <ChoiceRow<`${CollapseLineLimit}`>
-              title="Collapse length"
-              description="Fold every selected card, or only cards longer than the limit. Short results stay open when a limit is set."
+              title={copy.collapseLineLimit.title}
+              description={copy.collapseLineLimit.description}
               value={`${preferences.collapseLineLimit}`}
-              options={LINE_LIMIT_OPTIONS}
+              options={LINE_LIMIT_ORDER.map((value) => ({
+                value,
+                label: copy.collapseLineLimit.options[value],
+              }))}
               onChange={(value) => updateEnhancerPreferences({ collapseLineLimit: Number(value) as CollapseLineLimit })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Open while running"
-              description="Open tool cards while their calls run, then apply the rules above. Disable this setting to apply those rules from the start."
+              title={copy.expandWhileRunning.title}
+              description={copy.expandWhileRunning.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.expandWhileRunning}
               onChange={(expandWhileRunning) => updateEnhancerPreferences({ expandWhileRunning })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Open failed calls"
-              description="Automatically expand tool cards that finish with an error. Disable this setting to let failed calls follow the collapse rules above."
+              title={copy.expandFailedTools.title}
+              description={copy.expandFailedTools.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.expandFailedTools}
               onChange={(expandFailedTools) => updateEnhancerPreferences({ expandFailedTools })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Let Paseo fold tool calls"
-              description="Paseo draws tool calls when its Chat display folds them."
-              chip="Desktop & web"
+              title={copy.paseoToolFolding.title}
+              description={copy.paseoToolFolding.description}
+              chip={copy.chips.desktopAndWeb}
+              disabledLabel={copy.chips.disabled}
               value={preferences.paseoToolFolding}
               onChange={(paseoToolFolding) => updateEnhancerPreferences({ paseoToolFolding })}
               tokens={tokens}
             />
             {preferences.paseoToolFolding && (
               <ToggleRow
-                title="Show reasoning between folded calls"
-                description="Off hides reasoning only while Paseo folds tool calls."
+                title={copy.overviewReasoning.title}
+                description={copy.overviewReasoning.description}
+                disabledLabel={copy.chips.disabled}
                 value={preferences.overviewReasoning}
                 onChange={(overviewReasoning) => updateEnhancerPreferences({ overviewReasoning })}
                 tokens={tokens}
               />
             )}
             <ToggleRow
-              title="Fold reasoning summaries"
-              description="Start reasoning summaries collapsed, including while streaming, unless Paseo's Auto-expand reasoning is enabled. Disable this setting to keep every summary open."
+              title={copy.collapseReasoning.title}
+              description={copy.collapseReasoning.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.collapseReasoning}
               onChange={(collapseReasoning) => updateEnhancerPreferences({ collapseReasoning })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Show only final reasoning per turn"
-              description="Show only the latest reasoning summary for each turn once the agent feed identifies a newer one. Summaries stay visible while streaming, while the feed is unavailable, or in threads over 1,000 entries."
+              title={copy.latestReasoningOnly.title}
+              description={copy.latestReasoningOnly.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.latestReasoningOnly}
               onChange={(latestReasoningOnly) => updateEnhancerPreferences({ latestReasoningOnly })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Live checklist"
-              description="Show only checklist updates that the feed identifies as current. Keep cards visible while the feed is unavailable. Disable this setting to show every update."
+              title={copy.liveChecklist.title}
+              description={copy.liveChecklist.description}
+              disabledLabel={copy.chips.disabled}
               value={preferences.liveChecklist}
               onChange={(liveChecklist) => updateEnhancerPreferences({ liveChecklist })}
               tokens={tokens}
             />
           </Section>
 
-          <Section title="Interaction" tokens={tokens}>
+          <Section title={copy.sections.interaction} tokens={tokens}>
             <ToggleRow
-              title="Selection actions"
-              description="Select text to show Copy and Add to chat. Add to chat inserts the selection as a quote or code block."
-              chip="Desktop & web"
+              title={copy.selectionActions.title}
+              description={copy.selectionActions.description}
+              chip={copy.chips.desktopAndWeb}
+              disabledLabel={copy.chips.disabled}
               value={preferences.selectionActions}
               onChange={(selectionActions) => updateEnhancerPreferences({ selectionActions })}
               tokens={tokens}
             />
             <ToggleRow
-              title="Ask before opening files"
-              description="Ask before a safe file opens on the computer that runs the Paseo daemon. Other files and paths outside the working folder always ask."
-              chip="Desktop & web"
+              title={copy.confirmOpenPath.title}
+              description={copy.confirmOpenPath.description}
+              chip={copy.chips.desktopAndWeb}
+              disabledLabel={copy.chips.disabled}
               value={preferences.confirmOpenPath}
               onChange={(confirmOpenPath) => updateEnhancerPreferences({ confirmOpenPath })}
               tokens={tokens}
@@ -960,7 +1032,9 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
             onPress={resetEnhancerPreferences}
             style={({ pressed }) => [styles.reset, { borderColor: tokens.border, backgroundColor: pressed ? tokens.surface2 : tokens.surface1 }]}
           >
-            <Text style={[styles.optionLabel, { color: tokens.foreground, fontFamily: tokens.fontUi }]}>Reset defaults</Text>
+            <Text style={[styles.optionLabel, { color: tokens.foreground, fontFamily: tokens.fontUi }]}>
+              {copy.resetDefaults}
+            </Text>
           </Pressable>
         </View>
         {wide ? preview : null}

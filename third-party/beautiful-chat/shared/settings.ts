@@ -23,6 +23,7 @@ const hex = optional(
  * to the client's default. Preferences are shared by all clients of the host.
  */
 export const preferenceOverridesSchema = z.object({
+  language: optional(z.enum(["auto", "zh-CN", "en"])),
   accent: optional(z.enum(["host", "jade", "violet", "amber", "rose", "custom"])),
   uiFont: optional(z.enum(["inter", "system", "custom"])),
   customUiFont: optional(z.string().max(FONT_FAMILY_MAX_LENGTH)),
