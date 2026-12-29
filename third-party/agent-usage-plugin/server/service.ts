@@ -30,6 +30,7 @@ export interface UsageService {
 type ScanReason = "startup" | "turn" | "manual" | "periodic" | "config";
 
 const DIRTY_SCAN_MIN_INTERVAL_MS = 2 * 60_000;
+const STARTUP_IDLE_SCAN_DELAY_MS = 45_000;
 const REPORT_CACHE_MAX = 64;
 const REPORT_CACHE_TTL_MS = 60_000;
 const STOP_WAIT_MS = 1_500;
@@ -261,6 +262,7 @@ export function createUsageService(): UsageService {
   }
 
   // Recoverable single-writer queue coalescing overlapping checkpoint saves.
+  let startupReportTriggered = false;
   let saveInFlight: Promise<void> | null = null;
   let checkpointQueued = false;
   let finalWaiters: Array<() => void> = [];
@@ -637,7 +639,18 @@ export function createUsageService(): UsageService {
     await refreshHostConfigs(false);
     await refreshAgentsConfig(false);
     await refreshPrefs(false);
-    if (!state.meta.lastScanAt && !scanning) {
+    if (!startupReportTriggered) {
+      startupReportTriggered = true;
+      if (!scanning) {
+        if (!state.meta.lastScanAt || dirty) {
+          scheduleScan("startup", 0);
+        } else {
+          const age = Date.now() - state.meta.lastScanAt;
+          if (age >= 5 * 60_000) scheduleScan("startup", 0);
+        }
+      }
+      if (!stopped) void pullHosts(false);
+    } else if (!state.meta.lastScanAt && !scanning) {
       if (lastScanAttemptAt === 0) scheduleScan("startup", 0);
       else scheduleScan("turn", 2_000);
     } else if (dirty && !scanning) {
@@ -674,7 +687,17 @@ export function createUsageService(): UsageService {
     await loaded;
     await refreshAgentsConfig(false);
     await refreshPrefs(false);
-    if (dirty && !scanning) scheduleScan("turn", 2_000);
+    if (!startupReportTriggered) {
+      startupReportTriggered = true;
+      if (!scanning) {
+        if (!state.meta.lastScanAt || dirty || Date.now() - state.meta.lastScanAt >= 5 * 60_000) {
+          scheduleScan("startup", 0);
+        }
+      }
+      if (!stopped) void pullHosts(false);
+    } else if (dirty && !scanning) {
+      scheduleScan("turn", 2_000);
+    }
     const minuteBucket = Math.floor(Date.now() / 60_000);
     const key = ["agent", agent, range, origin ?? "", custom?.from ?? "", custom?.to ?? "", granularity ?? "day", minuteBucket].join("|");
     const cached = cacheGet(agentReportCache, key);
@@ -856,9 +879,9 @@ export function createUsageService(): UsageService {
   }
 
   void loaded.then(() => {
+    if (stopped) return;
     void refreshPrefs(true);
-    scheduleScan("startup", 1_000);
-    void pullHosts(false);
+    scheduleScan("startup", STARTUP_IDLE_SCAN_DELAY_MS);
   });
 
   return { report, agentReport, agentsGet, agentsSet, refresh, hostsList, hostsSet, hostTest, prefsGet, prefsSet, markDirty, stop };
