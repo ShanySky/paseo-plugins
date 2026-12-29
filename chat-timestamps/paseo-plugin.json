@@ -1,0 +1,15 @@
+{
+  "id": "chat-timestamps",
+  "name": "Chat Timestamps",
+  "description": "Always shows chat timestamps beside turn durations and user messages on web/desktop, with smart cross-day formatting (yesterday, weekday, month/day, year) and full-time hover tooltips.",
+  "translations": {
+    "zh-CN": {
+      "name": "聊天消息时间常驻",
+      "description": "在网页与桌面端常驻显示 AI 回复底栏与用户消息时间（与耗时并排展示），支持按自然日分级跨天格式（昨天、周几、月日、年月日）、悬浮看完整时间与跨午夜自动刷新。"
+    }
+  },
+  "media": [],
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}

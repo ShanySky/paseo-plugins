@@ -9,6 +9,7 @@
 | [`antigravity-light-theme`](./antigravity-light-theme) | Antigravity 浅色主题 | 参考 Antigravity 桌面端浅色界面的暖米白配色主题（主次字体色、侧边栏与陶土橙强调色） | `>=0.19.2` |
 | [`chat-image-viewer`](./chat-image-viewer) | Chat Image Viewer | 对话图片灯箱与右侧分屏预览插件，支持快速缩放和浏览会话内图片 | `>=0.19.2` |
 | [`user-markdown`](./user-markdown) | 用户消息 Markdown 美化 | 美化已发出的用户消息气泡并渲染 Markdown（保留引用/评论），并在输入框旁提供实时 Markdown 预览 | `>=0.19.2` |
+| [`chat-timestamps`](./chat-timestamps) | 聊天消息时间常驻 | 在网页与桌面端常驻显示 AI 回复底栏与用户消息时间（与耗时并排展示），支持按自然日分级跨天格式、悬浮完整时间与跨午夜自动刷新 | `>=0.22.4` |
 | [`mobile-file-drop`](./mobile-file-drop) | Mobile File Drop | 将电脑本地文件注册为临时下载链接，方便手机端通过局域网或 Tailscale 直接下载 | `>=0.19.3` |
 | [`codex-usage`](./codex-usage) | Codex 额度监控 | 独立低频 Codex 额度监控插件：读取本机 `~/.codex/auth.json` 按需查询额度（内置 12 分钟缓存与异常降级） | `>=0.20.3` |
 | [`agy-subagent-watcher`](./agy-subagent-watcher) | AGY 子代理 | 纯只读追踪并展示 Antigravity（AGY）内部 `invoke_subagent` 子代理的运行状态与执行步骤 | `>=0.22.0` |
