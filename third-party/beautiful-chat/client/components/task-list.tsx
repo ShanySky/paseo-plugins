@@ -121,15 +121,20 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
         },
         headerTop: {
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
+          columnGap: 10,
+          rowGap: 6,
           marginBottom: 8,
         },
         headerLeft: {
           flexDirection: "row",
           alignItems: "center",
           gap: 10,
-          flex: 1,
+          flexGrow: 1,
+          flexShrink: 1,
+          minWidth: 0,
         },
         iconBubble: {
           width: 22,
@@ -138,38 +143,19 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
           backgroundColor: tokens.surface2,
           alignItems: "center",
           justifyContent: "center",
-        },
-        titleContainer: {
-          flexDirection: "column",
-          gap: 2,
-          flex: 1,
-        },
-        titleGroup: {
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 8,
+          flexShrink: 0,
         },
         icon: {
           fontFamily: tokens.fontUi,
           fontSize: tokens.fs(16),
-        },
-        phaseBadge: {
-          fontFamily: tokens.fontUi,
-          fontSize: tokens.fs(11),
-          fontWeight: "600",
-          textTransform: "uppercase",
-          letterSpacing: 0.5,
-          color: tokens.accent,
-          backgroundColor: tokens.accentBg,
-          paddingHorizontal: 8,
-          paddingVertical: 2,
-          borderRadius: radius.chip,
         },
         headerTitle: {
           fontFamily: tokens.fontUi,
           fontSize: tokens.fs(14),
           fontWeight: "700",
           color: tokens.foreground,
+          flexShrink: 1,
+          minWidth: 0,
         },
         progressRatio: {
           fontSize: tokens.fs(12),
@@ -180,18 +166,9 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
         headerRight: {
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
-        },
-        statusRow: {
-          flexDirection: "row",
-          alignItems: "center",
           gap: 6,
-        },
-        statusText: {
-          fontFamily: tokens.fontUi,
-          fontSize: tokens.fs(11),
-          fontWeight: "600",
-          color: tokens.accent,
+          flexShrink: 0,
+          maxWidth: "100%",
         },
         progressBarBackground: {
           height: 6,
@@ -317,26 +294,12 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
                 <Glyph name="ListChecks" size={15} color={tokens.accent} />
               </Breathe>
             </View>
-            <View style={styles.titleContainer}>
-              <View style={styles.titleGroup}>
-                <Text selectable style={styles.headerTitle}>
-                  {data.phaseName}
-                </Text>
-                <Text selectable style={styles.phaseBadge}>
-                  OMP todo
-                </Text>
-              </View>
-            </View>
+            <Text selectable style={styles.headerTitle}>
+              {data.phaseName}
+            </Text>
           </View>
           <View style={styles.headerRight}>
-            {isWorking ? (
-              <View style={styles.statusRow}>
-                <PulseDot color={tokens.accent} size={6} />
-                <Text selectable style={styles.statusText}>
-                  Tasks
-                </Text>
-              </View>
-            ) : null}
+            {isWorking ? <PulseDot color={tokens.accent} size={6} /> : null}
             <Text selectable style={styles.progressRatio}>
               {completedCount}/{totalCount} ({progressPercent}%)
             </Text>
