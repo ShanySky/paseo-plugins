@@ -49,7 +49,7 @@ export interface ComposerBinding {
   readonly agentId: string;
   readonly pane: HTMLElement;
   readonly anchor: HTMLElement;
-  readonly input: HTMLTextAreaElement;
+  readonly input: HTMLElement;
   readonly wrapper: HTMLElement;
   readonly card: HTMLElement | null;
 }
@@ -113,9 +113,37 @@ export function currentHostId(url: string): string | null {
 }
 
 const PANE = '[data-testid^="workspace-pane-"]';
-const INPUT = "textarea[data-composer-input]";
+export const COMPOSER_INPUT_SELECTOR = "textarea[data-composer-input], [data-prompt-editor]";
+const INPUT = COMPOSER_INPUT_SELECTOR;
 const TAB = '[data-testid^="workspace-tab-agent_"][aria-selected="true"]';
 const TAB_PREFIX = "workspace-tab-agent_";
+export function isComposerInput(node: unknown): node is HTMLElement {
+  return node instanceof HTMLElement && node.matches(COMPOSER_INPUT_SELECTOR);
+}
+export function isComposerInputLocked(input: HTMLElement): boolean {
+  if (input instanceof HTMLTextAreaElement) return input.disabled || input.readOnly;
+  return input.getAttribute("aria-readonly") === "true" || input.getAttribute("contenteditable") === "false";
+}
+function readPromptNodeText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return node.nodeValue ?? "";
+  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  const element = node as Element;
+  const tokenSource = element.getAttribute("data-token-source");
+  if (tokenSource !== null) return tokenSource;
+  if (element.tagName === "BR") return "";
+  let text = "";
+  for (const child of Array.from(element.childNodes)) text += readPromptNodeText(child);
+  return text;
+}
+export function readComposerInputText(input: HTMLElement): string {
+  if (input instanceof HTMLTextAreaElement) return input.value;
+  if (input.hasAttribute("data-empty")) return "";
+  const blocks = Array.from(input.children);
+  if (blocks.length > 0 && blocks.every((child) => child.tagName === "P")) {
+    return blocks.map((block) => readPromptNodeText(block)).join("\n");
+  }
+  return readPromptNodeText(input);
+}
 function visible(element: Element): boolean { return element.getClientRects().length > 0; }
 function nearestUnique(from: HTMLElement, selector: string): Element | null {
   for (let node = from.parentElement; node; node = node.parentElement) {
@@ -125,7 +153,7 @@ function nearestUnique(from: HTMLElement, selector: string): Element | null {
   }
   return null;
 }
-export function composerCard(input: HTMLTextAreaElement): HTMLElement | null {
+export function composerCard(input: HTMLElement): HTMLElement | null {
   const root = input.closest('[data-testid="message-input-root"]');
   if (!root) return null;
   for (let node = input.parentElement; node && node !== root; node = node.parentElement) {
@@ -138,7 +166,7 @@ export function composerCard(input: HTMLTextAreaElement): HTMLElement | null {
   return null;
 }
 export function bindComposer(input: unknown, anchor: unknown, agentId: string): ComposerBinding | null {
-  if (!(input instanceof HTMLTextAreaElement) || !(anchor instanceof HTMLElement)) return null;
+  if (!isComposerInput(input) || !(anchor instanceof HTMLElement)) return null;
   const pane = input.closest(PANE);
   const root = input.closest('[data-testid="message-input-root"]');
   const wrapper = root && Array.from(root.children).find((child) => child.contains(input));
@@ -160,7 +188,7 @@ export function bindingStatus(binding: DraftBinding): "ready" | "locked" | "scop
     || currentHostId(window.location.href) !== hostId || window.location.pathname !== binding.workspacePath || !(transcript instanceof HTMLElement)
     || nearestUnique(transcript, INPUT) !== input
     || nearestUnique(transcript, TAB)?.getAttribute("data-testid") !== `${TAB_PREFIX}${agentId}`) return "scope-changed";
-  if (input.disabled || input.readOnly || wrapper.closest('[aria-busy="true"]')
+  if (isComposerInputLocked(input) || wrapper.closest('[aria-busy="true"]')
     || window.getComputedStyle(wrapper).pointerEvents === "none") return "locked";
   return "ready";
 }
@@ -184,7 +212,7 @@ export async function mutateQuotes(options: {
     await host.hydrate(key);
     if (!valid()) return { kind: "not-written", reason: "输入框已锁定或会话已切换。", fallback: false };
     const previous = host.read(key);
-    const current = previous ?? { text: isStoreBinding(binding) ? "" : binding.input.value, attachments: [] };
+    const current = previous ?? { text: isStoreBinding(binding) ? "" : readComposerInputText(binding.input), attachments: [] };
     if (change.kind === "add") host.validateAttachment(change.attachment);
     matches = (value: unknown) => {
       const parsed = quoteAttachmentSchema.safeParse(value);
@@ -359,15 +387,23 @@ export async function discoverDraftHost(signal: AbortSignal): Promise<DraftHost>
     const url = new URL(script.src, base);
     return url.protocol === base.protocol && url.host === base.host ? [url.href] : [];
   });
+  let lastError: unknown = null;
   for (const url of urls) {
     const response = await fetch(url, { signal });
     if (!response.ok) continue;
     const source = await response.text();
     if (signal.aborted) throw new Error("引用插件已关闭。");
     if (!source.includes("flushDraftPersistStorage")) continue;
-    const ids = resolveModuleIds(source, MODULE_SIGNATURES);
+    let ids: Record<string, number>;
+    try {
+      ids = resolveModuleIds(source, MODULE_SIGNATURES);
+    } catch (cause) {
+      lastError = cause;
+      continue;
+    }
     return createDraftHost((id) => runtime.__r(id), ids);
   }
+  if (lastError) throw lastError;
   throw new Error("未找到 Paseo 草稿接口，使用普通引用。");
 }
 
@@ -376,6 +412,7 @@ export async function discoverInstallationOwner(input: { client: { readonly pase
   const paseo = z.custom<object>((value) => value !== null && (typeof value === "object" || typeof value === "function")).parse(client.paseo);
   if (signal.aborted) throw new Error("注释插件已关闭。");
   const requireModule = callable.parse(Reflect.get(globalThis, "__r")), base = new URL(window.location.href);
+  let lastError: unknown = null;
   for (const script of document.scripts) {
     if (!script.src) continue;
     const url = new URL(script.src, base);
@@ -384,8 +421,14 @@ export async function discoverInstallationOwner(input: { client: { readonly pase
     if (!response.ok) continue;
     const source = await response.text();
     if (signal.aborted) throw new Error("注释插件已关闭。");
-    if (!source.includes("pluginRegistry")) continue;
-    const ids = resolveModuleIds(source, { registry: ["pluginRegistry", "useInstalledPlugins"] });
+    if (!source.includes("pluginRegistry") || !source.includes("useInstalledPlugins")) continue;
+    let ids: Record<string, number>;
+    try {
+      ids = resolveModuleIds(source, { registry: ["pluginRegistry", "useInstalledPlugins"] });
+    } catch (cause) {
+      lastError = cause;
+      continue;
+    }
     const registry = z.object({ pluginRegistry: z.preprocess((value) => properties(value, ["getSnapshot", "subscribe"]), z.object({ getSnapshot: callable, subscribe: callable })) }).parse(requireModule(ids.registry)).pluginRegistry;
     return new Promise<InstallationOwner>((resolve, reject) => {
       let unsubscribe = () => {};
@@ -413,5 +456,6 @@ export async function discoverInstallationOwner(input: { client: { readonly pase
       } catch (error) { finish({ error }); }
     });
   }
+  if (lastError) throw lastError;
   throw new Error("未找到注释插件所属主机接口。");
 }

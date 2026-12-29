@@ -6,7 +6,7 @@ import {
   annotationPalette as palette,
 } from "./annotation-visuals";
 import {
-  bindComposer, bindingStatus, currentHostId, discoverDraftHost, makeQuote, mutateQuotes, readQuotes, reason, writeQuoteComment,
+  bindComposer, bindingStatus, COMPOSER_INPUT_SELECTOR, currentHostId, discoverDraftHost, isComposerInput, makeQuote, mutateQuotes, readQuotes, reason, writeQuoteComment,
   bindingElement, bindingCard, isStoreBinding, type DraftBinding, type StoreBinding, type ComposerBinding, type DraftHost, type InstallationOwner, type QuoteAttachment, type QuoteRef, type WriteOutcome,
 } from "./host-draft-bridge";
 import { captureSource, QuoteSources, type SourceGeometry } from "./quote-sources";
@@ -94,7 +94,7 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
   const sources = new QuoteSources();
   const marker = `quote-${crypto.randomUUID()}`;
   const hidden = new Set<HTMLElement>();
-  const projections = new Map<HTMLTextAreaElement, Projection>();
+  const projections = new Map<HTMLElement, Projection>();
   const styles = document.createElement("style");
   styles.textContent = `[data-paseo-quote-hidden="${marker}"]{display:none!important}[data-testid="agent-chat-scroll"] ::selection{background-color:rgba(130,178,142,0.26)!important;color:inherit!important}`;
   document.head.append(styles);
@@ -255,6 +255,10 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
     if (editor.kind === "closed" || editor.view !== view || view.composing) return;
     if (editor.kind === "edit") {
       if (editor.phase.kind !== "writing") closeEditor(focus);
+      return;
+    }
+    if (editor.phase.kind === "add-error") {
+      if (!view.field.value.trim()) closeEditor(focus);
       return;
     }
     editor.finishRequested = { focus };
@@ -778,9 +782,9 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       }
     }
     const previousHidden = new Set(hidden); hidden.clear();
-    const active = new Set<HTMLTextAreaElement>();
-    for (const input of document.querySelectorAll("textarea[data-composer-input]")) {
-      if (!(input instanceof HTMLTextAreaElement) || !input.getClientRects().length) continue;
+    const active = new Set<HTMLElement>();
+    for (const input of document.querySelectorAll(COMPOSER_INPUT_SELECTOR)) {
+      if (!isComposerInput(input) || !input.getClientRects().length) continue;
       const pane = input.closest('[data-testid^="workspace-pane-"]');
       const transcripts = pane && Array.from(pane.querySelectorAll('[data-testid="agent-chat-scroll"]')).filter((node) => node.getClientRects().length);
       const tabs = pane && Array.from(pane.querySelectorAll('[data-testid^="workspace-tab-agent_"][aria-selected="true"]')).filter((node) => node.getClientRects().length);
@@ -852,7 +856,7 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       return !!target.closest(hostSelector) || [...record.addedNodes, ...record.removedNodes].some((node) => node instanceof Element && (node.matches(hostSelector) || node.querySelector(hostSelector)));
     })) schedule();
   });
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected", "data-testid", "class", "style", "aria-busy", "disabled", "readonly"] });
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected", "data-testid", "class", "style", "aria-busy", "aria-readonly", "contenteditable", "disabled", "readonly"] });
   const outside = (event: PointerEvent) => {
     if (preview && !event.composedPath().includes(preview.element) && !event.composedPath().includes(preview.projection.element)) closePreview(false);
     if (editor.kind !== "closed" && !editor.view.composing && !event.composedPath().includes(editor.view.element)) dismissEditor(editor.view, false);
@@ -889,20 +893,24 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
             if (outcome.kind !== "not-written") input.remember(scopeOf(binding));
           }
         } catch (cause) { outcome = { kind: "not-written", reason: reason(cause), fallback: false }; }
-        if (view && editor.kind === "create" && editor.view === view && bindingStatus(binding) === "ready") {
+        const status = bindingStatus(binding);
+        if (view && editor.kind === "create" && editor.view === view) {
           view.scope = scopeOf(binding);
-          if (outcome.kind === "not-written" || (outcome.kind === "uncertain" && !quotesFor(binding).some((entry) => entry.item.id === ref.id))) {
+          if (status === "scope-changed") {
+            closeEditor(false);
+          } else if (outcome.kind === "not-written" || (outcome.kind === "uncertain" && !quotesFor(binding).some((entry) => entry.item.id === ref.id))) {
             editor.phase = { kind: "add-error", retry: () => { if (editor.kind === "create" && editor.view === view) { editor.phase = { kind: "adding" }; void perform(); } } }; view.status.textContent = outcome.reason; view.retry.hidden = false;
+            if (editor.finishRequested && !view.field.value.trim()) closeEditor(editor.finishRequested.focus);
           } else {
             editor.phase = { kind: "ready" }; view.status.textContent = outcome.kind === "uncertain" ? outcome.reason : "";
             if (editor.finishRequested) dismissEditor(view, editor.finishRequested.focus);
             else if (view.field.value) saveCreateComment(view);
           }
-        } else if (view && session?.finishRequested && !view.field.value.trim() && outcome.kind !== "not-written" && bindingStatus(binding) === "ready") {
+        } else if (view && session?.finishRequested && !view.field.value.trim() && outcome.kind !== "not-written" && status === "ready") {
           const cleanup: EditSession = { kind: "edit", view, phase: { kind: "idle" }, focusOnCommit: false };
           deferredEdits.add(cleanup); await submitEdit(cleanup, { kind: "delete" });
-        } else if (view?.field.value && outcome.kind !== "not-written" && bindingStatus(binding) === "ready") void setComment(ref, view.field.value);
-        if (!view && outcome.kind === "committed" && input.focusComposer && bindingStatus(binding) === "ready") bindingElement(binding).focus({ preventScroll: true });
+        } else if (view?.field.value && outcome.kind !== "not-written" && status === "ready") void setComment(ref, view.field.value);
+        if (!view && outcome.kind === "committed" && input.focusComposer && status === "ready") bindingElement(binding).focus({ preventScroll: true });
         schedule();
         return outcome.kind === "not-written" ? outcome : { ...outcome, ref };
       })().finally(() => { inFlight = null; });

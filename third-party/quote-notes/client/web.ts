@@ -7,7 +7,7 @@ import { installQuoteComposer } from "./quote-composer";
 import type { ExternalOffer, ExternalSelection } from "./host-source-bridge";
 import type { AnnotationPreferences } from "./annotation-preferences";
 import type { AnnotationKind } from "../shared/preferences";
-import { currentHostId, discoverInstallationOwner, type InstallationOwner, type StoreBinding } from "./host-draft-bridge";
+import { COMPOSER_INPUT_SELECTOR, currentHostId, discoverInstallationOwner, type InstallationOwner, type StoreBinding } from "./host-draft-bridge";
 import type { SettingsLanguage } from "./settings-language";
 import { toolbarCopy } from "./toolbar-copy";
 
@@ -33,8 +33,8 @@ import { toolbarCopy } from "./toolbar-copy";
 
 /** One chat transcript. Inactive tabs keep theirs mounted with `display: none`. */
 const CHAT_SCROLL = '[data-testid="agent-chat-scroll"]';
-/** The composer textarea. Every retained chat has one, visible or not. */
-const COMPOSER = "textarea[data-composer-input]";
+/** The composer input (`textarea` on Paseo <=0.22, `[data-prompt-editor]` on Paseo >=0.23). */
+const COMPOSER = COMPOSER_INPUT_SELECTOR;
 /** A split-view pane; its tab row names the agent whose chat it shows. */
 const PANE = '[data-testid^="workspace-pane-"]';
 const ACTIVE_AGENT_TAB = '[data-testid^="workspace-tab-agent_"][aria-selected="true"]';
@@ -182,6 +182,11 @@ declare const ClipboardEvent: new (
   type: string,
   init: { bubbles: boolean; cancelable: boolean; clipboardData: DomDataTransfer },
 ) => DomEvent;
+interface DomMutationObserver {
+  observe(target: DomNode, options: { attributes?: boolean; attributeFilter?: string[] }): void;
+  disconnect(): void;
+}
+declare const MutationObserver: (new (callback: () => void) => DomMutationObserver) | undefined;
 
 const ELEMENT_NODE = 1;
 
@@ -197,7 +202,7 @@ interface Snapshot {
   last: DomRect;
   /** Where the selection's text is taken from; supplies the popup colors. */
   anchor: DomElement;
-  composer: DomTextArea | null;
+  composer: DomElement | null;
   agentId: string | null;
 }
 
@@ -236,7 +241,7 @@ function readSnapshot(ignore: DomElement): Snapshot | null {
     first,
     last,
     anchor: start,
-    composer: usableComposer(nearestUnique(transcript, COMPOSER) as DomTextArea | null),
+    composer: nearestUnique(transcript, COMPOSER),
     agentId: agentIdOf(nearestUnique(transcript, ACTIVE_AGENT_TAB)),
   };
 }
@@ -259,8 +264,12 @@ function isVisible(element: DomElement): boolean {
   return element.getClientRects().length > 0;
 }
 
-function usableComposer(input: DomTextArea | null): DomTextArea | null {
-  return input && !input.readOnly && !input.disabled ? input : null;
+function usableComposer(input: DomElement | null): DomElement | null {
+  if (!input) return null;
+  const textarea = input as Partial<DomTextArea>;
+  if (textarea.readOnly || textarea.disabled) return null;
+  if (input.getAttribute("aria-readonly") === "true" || input.getAttribute("contenteditable") === "false") return null;
+  return input;
 }
 
 function agentIdOf(tab: DomElement | null): string | null {
@@ -478,6 +487,16 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
  let consumedOffer: ExternalOffer | null = null;
  let externalKind: AnnotationKind | null = null;
  let externalError: string | null = null;
+ let composerObserver: DomMutationObserver | null = null;
+ const stopComposerObserver = () => { composerObserver?.disconnect(); composerObserver = null; };
+ const watchComposer = (composer: DomElement | null) => {
+  stopComposerObserver();
+  if (!composer || typeof MutationObserver !== "function") return;
+  composerObserver = new MutationObserver(() => {
+   if (!disposed && interaction.kind === "selection") updatePolicy();
+  });
+  composerObserver.observe(composer, { attributes: true, attributeFilter: ["disabled", "readonly", "aria-readonly", "contenteditable"] });
+ };
  const copy = () => toolbarCopy[language?.getSnapshot() ?? "en"];
 
  const place = (anchor: DomRect, prefer: "above" | "below") => {
@@ -492,9 +511,10 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   host.style.setProperty("left", `${Math.round(left)}px`, "important");
   host.style.setProperty("top", `${Math.round(clamp(top, GAP, window.innerHeight - height - GAP))}px`, "important");
  };
- const hide = () => { interaction = { kind: "hidden" }; host.style.setProperty("display", "none", "important"); };
+ const hide = () => { stopComposerObserver(); interaction = { kind: "hidden" }; host.style.setProperty("display", "none", "important"); };
  const showBar = (snapshot: Snapshot) => {
   interaction = { kind: "selection", snapshot };
+  watchComposer(snapshot.composer);
   receiverSwitch.hidden = true; button("side").hidden = false;
   panel.setAttribute("data-mode", "bar");
   host.setAttribute("contenteditable", "true");
@@ -505,6 +525,7 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
  };
  const showExternal = (selection: NonNullable<ExternalSelection>) => {
   if (interaction.kind === "side") return;
+  stopComposerObserver();
   const previous = interaction.kind === "external" && interaction.selection.kind === "offer" && selection.kind === "offer" && interaction.selection.offer.selectionToken === selection.offer.selectionToken ? interaction.choice : null;
   const candidates = selection.kind === "offer" ? selection.offer.recipients : [];
   const manual = previous?.mode === "manual" && previous.binding ? candidates.find((item) => item.hostId === previous.binding?.hostId && item.agentId === previous.binding?.agentId && item.draftKey === previous.binding?.draftKey && item.validate()) : null;
@@ -544,7 +565,10 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   const unavailable = interaction.kind === "external" ? externalError ?? (interaction.selection.kind === "unavailable" ? interaction.selection.reason : interaction.selection.offer.recipients.length ? "" : messages.noReceiver) : "";
   selectionStatus.textContent = unavailable || problem;
   selectionStatus.hidden = !selectionStatus.textContent;
-  button("quote").disabled = Boolean(unavailable) || !enabled || (interaction.kind === "selection" ? !interaction.snapshot.composer || !interaction.snapshot.agentId : !interaction.choice.binding);
+  const selectionComposer = interaction.kind === "selection" && interaction.snapshot.composer?.isConnected
+   ? usableComposer(interaction.snapshot.composer)
+   : null;
+  button("quote").disabled = Boolean(unavailable) || !enabled || (interaction.kind === "selection" ? !selectionComposer || !interaction.snapshot.agentId : !interaction.choice.binding);
  };
  const refreshCopy = () => {
   const messages = copy();
@@ -596,10 +620,11 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   }
   if (interaction.kind !== "selection") return;
   const snapshot = interaction.snapshot;
-  if (!snapshot.composer || !snapshot.agentId) return;
+  const liveComposer = snapshot.composer?.isConnected ? usableComposer(snapshot.composer) : null;
+  if (!liveComposer || !snapshot.agentId) { updatePolicy(); return; }
   hide();
   window.getSelection()?.removeAllRanges?.();
-  void quotes.add({ composer: snapshot.composer, anchor: snapshot.anchor, agentId: snapshot.agentId, formattedText: formatQuote(snapshot.source), preview: snapshot.preview, sourceRange: snapshot.range, openComment: true, focusComposer: false });
+  void quotes.add({ composer: liveComposer, anchor: snapshot.anchor, agentId: snapshot.agentId, formattedText: formatQuote(snapshot.source), preview: snapshot.preview, sourceRange: snapshot.range, openComment: true, focusComposer: false });
  };
  const openSide = () => {
   if (interaction.kind !== "selection") return;
@@ -702,6 +727,7 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
  window.addEventListener("hashchange", schedule);
  return () => {
   disposed = true;
+  stopComposerObserver();
   stopLanguage(); stopPolicy(); stopExternal(); receiver.removeEventListener("change", changeReceiver); quotes.dispose();
   removeSentQuotes();
   window.clearTimeout(pending);

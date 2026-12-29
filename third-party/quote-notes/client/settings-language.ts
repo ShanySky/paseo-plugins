@@ -17,6 +17,7 @@ export const englishSettingsLocale = (): SettingsLocale => "en";
 async function discoverI18n(signal: AbortSignal): Promise<() => unknown> {
   const runtime = z.object({ __r: callable }).parse(globalThis);
   const base = new URL(window.location.href);
+  let lastError: unknown = null;
   for (const script of Array.from(document.scripts)) {
     if (!script.src) continue;
     const url = new URL(script.src, base);
@@ -26,11 +27,18 @@ async function discoverI18n(signal: AbortSignal): Promise<() => unknown> {
     const source = await response.text();
     if (signal.aborted) throw new Error("Settings language discovery disposed");
     if (!source.includes("getI18n")) continue;
-    const ids = resolveModuleIds(source, signatures);
+    let ids: Record<string, number>;
+    try {
+      ids = resolveModuleIds(source, signatures);
+    } catch (cause) {
+      lastError = cause;
+      continue;
+    }
     const module = runtime.__r(ids.reactI18n);
     const { getI18n } = moduleSchema.parse(module);
     return () => getI18n.call(module);
   }
+  if (lastError) throw lastError;
   throw new Error("Host settings language unavailable");
 }
 

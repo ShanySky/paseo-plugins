@@ -55,6 +55,8 @@ export function inspectCompactSentNative(message: unknown, compactModule: unknow
 export async function discoverSentNative(signal: AbortSignal): Promise<SentNative> {
   const requireModule = callable.parse(Reflect.get(globalThis, "__r"));
   const base = new URL(window.location.href);
+  let resolvedError: unknown = null;
+  let lastError: unknown = null;
   for (const script of document.scripts) {
     if (!script.src) continue;
     const url = new URL(script.src, base);
@@ -64,13 +66,34 @@ export async function discoverSentNative(signal: AbortSignal): Promise<SentNativ
     const source = await response.text();
     if (signal.aborted) throw new Error("引用插件已关闭。");
     if (!source.includes("MessageOuterSpacingProvider")) continue;
+    let compactIds: Record<string, number> | null = null;
     try {
-      const compactIds = resolveModuleIds(source, COMPACT_SENT_MODULES);
-      return inspectCompactSentNative(requireModule(compactIds.message), requireModule(compactIds.compact));
-    } catch {
-      const legacyIds = resolveModuleIds(source, SENT_MODULES);
+      compactIds = resolveModuleIds(source, COMPACT_SENT_MODULES);
+    } catch (compactResolveError) {
+      lastError ??= compactResolveError;
+    }
+    if (compactIds) {
+      try {
+        return inspectCompactSentNative(requireModule(compactIds.message), requireModule(compactIds.compact));
+      } catch (compactInspectError) {
+        resolvedError = compactInspectError;
+      }
+    }
+    let legacyIds: Record<string, number> | null = null;
+    try {
+      legacyIds = resolveModuleIds(source, SENT_MODULES);
+    } catch (legacyResolveError) {
+      if (!compactIds) lastError = legacyResolveError;
+      continue;
+    }
+    try {
       return inspectSentNative(requireModule(legacyIds.message), requireModule(legacyIds.attachment));
+    } catch (legacyInspectError) {
+      resolvedError ??= legacyInspectError;
+      continue;
     }
   }
+  if (resolvedError) throw resolvedError;
+  if (lastError) throw lastError;
   throw new Error("未找到 Paseo 原生消息组件，保留原生附件。");
 }
