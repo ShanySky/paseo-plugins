@@ -21,5 +21,5 @@ All four policies are enabled by default and can be toggled individually in **Se
 ## Requirements and limits
 
 - Requires Paseo `>=0.19.2` with plugins enabled on the host daemon.
-- `mark_agent_read` connects briefly to the local daemon listen target using the host's local credential (`PASEO_HOME` / `~/.paseo`) solely to send `clear_agent_attention` for non-error, non-permission attention indicators.
+- `mark_agent_read` connects briefly to the local daemon via its owner IPC endpoint (`ownerEndpoint` in `PASEO_HOME/paseo.pid` or `worker-owner-endpoint.json`, falling back to the local `listen` target with legacy `local-credential` on older daemons) solely to send `clear_agent_attention` for non-error, non-permission attention indicators.
 - Reads and persists only the plugin's own host-scoped settings via the Paseo plugin settings API; sends no external network requests and touches no files outside Paseo daemon hooks and local daemon connection metadata.

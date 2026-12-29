@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -262,6 +265,7 @@ test("server/daemon-attention-client: selects local loopback/socket target and r
   assert.equal(pickLocalListenTarget("ws://0.0.0.0:6767/ws"), "ws://127.0.0.1:6767/ws");
   assert.equal(pickLocalListenTarget("10.0.0.5:6767, pipe://paseo-daemon"), "pipe://paseo-daemon");
   assert.equal(pickLocalListenTarget("10.0.0.5:6767, unix:///tmp/paseo.sock"), "unix:///tmp/paseo.sock");
+  assert.equal(pickLocalListenTarget("10.0.0.5:6767, /tmp/paseo.sock"), "/tmp/paseo.sock");
   assert.equal(pickLocalListenTarget("100.83.191.106:6767"), "100.83.191.106:6767");
 
   const tempHome = mkdtempSync(path.join(os.tmpdir(), "paseo-policy-conn-"));
@@ -271,7 +275,7 @@ test("server/daemon-attention-client: selects local loopback/socket target and r
       target: "127.0.0.1:6767",
     });
 
-    // Fallback to config.json + ignores blank credential
+    // Fallback to config.json + ignores blank credential (unprotected / no-password case)
     writeFileSync(
       path.join(tempHome, "config.json"),
       JSON.stringify({ daemon: { listen: "100.83.191.106:6767,0.0.0.0:7788" } }),
@@ -282,7 +286,7 @@ test("server/daemon-attention-client: selects local loopback/socket target and r
       target: "127.0.0.1:7788",
     });
 
-    // paseo.pid overrides config.json + reads trimmed credential
+    // Legacy paseo.pid without ownerEndpoint overrides config.json + reads trimmed credential
     writeFileSync(
       path.join(tempHome, "paseo.pid"),
       JSON.stringify({ listen: "100.1.2.3:6767,127.0.0.1:6768" }),
@@ -293,7 +297,433 @@ test("server/daemon-attention-client: selects local loopback/socket target and r
       target: "127.0.0.1:6768",
       localCredential: "secret-token-123",
     });
+
+    // Paseo >= 0.21.4: live paseo.pid with Windows ownerEndpoint takes priority and omits legacy localCredential
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 4242,
+        listen: "127.0.0.1:6767",
+        serverId: "srv_test1",
+        ownerEndpoint: "  \\\\.\\pipe\\paseo-owner-abc123  ",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, { isPidRunning: (pid) => pid === 4242 }),
+      { target: "\\\\.\\pipe\\paseo-owner-abc123" },
+    );
+
+    // POSIX ownerEndpoint path is also preserved verbatim without localCredential
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 4242,
+        listen: "127.0.0.1:6767",
+        serverId: "srv_test1",
+        ownerEndpoint: "/tmp/paseo/owner.sock",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, { isPidRunning: (pid) => pid === 4242 }),
+      { target: "/tmp/paseo/owner.sock" },
+    );
+
+    // Legacy supervisor fallback: paseo.pid omits ownerEndpoint -> uses matching live worker-owner-endpoint.json
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 4242,
+        listen: "127.0.0.1:6769",
+        serverId: "srv_test1",
+      }),
+      "utf8",
+    );
+    const workerClockOptions = {
+      nowMs: () => Date.parse("2026-12-29T01:00:00.000Z"),
+      uptimeSeconds: () => 7200,
+      currentBootId: () => null,
+    };
+    writeFileSync(
+      path.join(tempHome, "worker-owner-endpoint.json"),
+      JSON.stringify({
+        pid: 5353,
+        supervisorPid: 4242,
+        serverId: "srv_test1",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-worker5353",
+        startedAt: "2026-12-29T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, {
+        ...workerClockOptions,
+        isPidRunning: (pid) => pid === 4242 || pid === 5353,
+      }),
+      { target: "\\\\.\\pipe\\paseo-owner-worker5353" },
+    );
+
+    // Dead worker PID in worker-owner-endpoint.json is ignored -> falls back to paseo.pid listen
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, {
+        ...workerClockOptions,
+        isPidRunning: (pid) => pid === 4242,
+      }),
+      { target: "127.0.0.1:6769", localCredential: "secret-token-123" },
+    );
+
+    // Mismatched serverId in worker-owner-endpoint.json is ignored -> falls back to paseo.pid listen
+    writeFileSync(
+      path.join(tempHome, "worker-owner-endpoint.json"),
+      JSON.stringify({
+        pid: 5353,
+        supervisorPid: 4242,
+        serverId: "srv_other",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-wrong",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, { isPidRunning: (pid) => pid === 4242 || pid === 5353 }),
+      { target: "127.0.0.1:6769", localCredential: "secret-token-123" },
+    );
+
+    // Stale paseo.pid (dead daemon PID) is ignored -> falls back to config.json listen
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 99999,
+        listen: "127.0.0.1:6769",
+        serverId: "srv_dead",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-dead",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, { isPidRunning: () => false }),
+      { target: "127.0.0.1:7788", localCredential: "secret-token-123" },
+    );
+
+    // paseo.pid without pid does NOT trust direct ownerEndpoint (falls back to listen + credential)
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        listen: "127.0.0.1:6770",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-unverified",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, { isPidRunning: () => true }),
+      { target: "127.0.0.1:6770", localCredential: "secret-token-123" },
+    );
+
+    // Pre-boot paseo.pid (PID reused after reboot) is ignored -> falls back to config.json listen
+    const fakeNowMs = Date.parse("2026-12-29T12:00:00.000Z");
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 4242,
+        startedAt: "2026-12-29T10:00:00.000Z",
+        listen: "127.0.0.1:6771",
+        serverId: "srv_preboot",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-preboot",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, {
+        isPidRunning: (pid) => pid === 4242,
+        nowMs: () => fakeNowMs,
+        uptimeSeconds: () => 3600,
+        currentBootId: () => null,
+      }),
+      { target: "127.0.0.1:7788", localCredential: "secret-token-123" },
+    );
+
+    // Mismatched bootId in worker-owner-endpoint.json is ignored even when worker PID is alive
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: 4242,
+        startedAt: "2026-12-29T11:30:00.000Z",
+        bootId: "boot-current",
+        listen: "127.0.0.1:6772",
+        serverId: "srv_boot",
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      path.join(tempHome, "worker-owner-endpoint.json"),
+      JSON.stringify({
+        pid: 5353,
+        supervisorPid: 4242,
+        serverId: "srv_boot",
+        startedAt: "2026-12-29T11:30:05.000Z",
+        bootId: "boot-previous",
+        ownerEndpoint: "\\\\.\\pipe\\paseo-owner-old-boot",
+      }),
+      "utf8",
+    );
+    assert.deepEqual(
+      await resolveLocalDaemonConnection(tempHome, {
+        isPidRunning: (pid) => pid === 4242 || pid === 5353,
+        nowMs: () => fakeNowMs,
+        uptimeSeconds: () => 3600,
+        currentBootId: () => "boot-current",
+      }),
+      { target: "127.0.0.1:6772", localCredential: "secret-token-123" },
+    );
   } finally {
+    rmSync(tempHome, { recursive: true, force: true });
+  }
+});
+
+function encodeWsTextFrame(text: string): Buffer {
+  const payload = Buffer.from(text, "utf8");
+  if (payload.length < 126) {
+    return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  }
+  if (payload.length < 65536) {
+    const header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+    return Buffer.concat([header, payload]);
+  }
+  const header = Buffer.alloc(10);
+  header[0] = 0x81;
+  header[1] = 127;
+  header.writeBigUInt64BE(BigInt(payload.length), 2);
+  return Buffer.concat([header, payload]);
+}
+
+function decodeMaskedClientFrames(buffer: Buffer): { messages: string[]; rest: Buffer } {
+  const messages: string[] = [];
+  let offset = 0;
+  while (offset + 2 <= buffer.length) {
+    const opcode = buffer[offset] & 0x0f;
+    const masked = (buffer[offset + 1] & 0x80) !== 0;
+    let payloadLen = buffer[offset + 1] & 0x7f;
+    let headerLen = 2;
+    if (payloadLen === 126) {
+      if (offset + 4 > buffer.length) break;
+      payloadLen = buffer.readUInt16BE(offset + 2);
+      headerLen = 4;
+    } else if (payloadLen === 127) {
+      if (offset + 10 > buffer.length) break;
+      payloadLen = Number(buffer.readBigUInt64BE(offset + 2));
+      headerLen = 10;
+    }
+    const maskLen = masked ? 4 : 0;
+    const frameLen = headerLen + maskLen + payloadLen;
+    if (offset + frameLen > buffer.length) break;
+
+    const payloadStart = offset + headerLen + maskLen;
+    const payload = Buffer.from(buffer.subarray(payloadStart, payloadStart + payloadLen));
+    if (masked) {
+      const mask = buffer.subarray(offset + headerLen, payloadStart);
+      for (let i = 0; i < payload.length; i++) {
+        payload[i] ^= mask[i & 3];
+      }
+    }
+    if (opcode === 0x1) {
+      messages.push(payload.toString("utf8"));
+    }
+    offset += frameLen;
+  }
+  return { messages, rest: buffer.subarray(offset) };
+}
+
+interface FakeDaemonStub {
+  readonly server: http.Server;
+  readonly receivedHellos: Array<Record<string, unknown>>;
+  readonly clearedAgentIds: string[];
+  close(): Promise<void>;
+}
+
+function createFakePaseoWsServer(): FakeDaemonStub {
+  const receivedHellos: Array<Record<string, unknown>> = [];
+  const clearedAgentIds: string[] = [];
+  const sockets = new Set<net.Socket>();
+
+  const server = http.createServer();
+  server.on("upgrade", (req, socket: net.Socket, head) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+
+    const wsKey = req.headers["sec-websocket-key"];
+    assert.equal(typeof wsKey, "string");
+    const accept = createHash("sha1")
+      .update(`${wsKey}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest("base64");
+    socket.write(
+      [
+        "HTTP/1.1 101 Switching Protocols",
+        "Upgrade: websocket",
+        "Connection: Upgrade",
+        `Sec-WebSocket-Accept: ${accept}`,
+        "\r\n",
+      ].join("\r\n"),
+    );
+
+    let pending: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
+    const processChunk = (chunk: Buffer) => {
+      pending = Buffer.concat([pending, chunk]);
+      const decoded = decodeMaskedClientFrames(pending);
+      pending = decoded.rest;
+      for (const rawText of decoded.messages) {
+        const msg = JSON.parse(rawText) as Record<string, unknown>;
+        if (msg.type === "hello") {
+          receivedHellos.push(msg);
+          socket.write(
+            encodeWsTextFrame(
+              JSON.stringify({
+                type: "session",
+                message: {
+                  type: "status",
+                  payload: {
+                    status: "server_info",
+                    serverId: "srv_stub",
+                    hostname: "stub-host",
+                    version: "0.22.4",
+                  },
+                },
+              }),
+            ),
+          );
+        } else if (msg.type === "session" && msg.message && typeof msg.message === "object") {
+          const inner = msg.message as { type?: unknown; agentId?: unknown; requestId?: unknown };
+          if (inner.type === "clear_agent_attention" && typeof inner.agentId === "string") {
+            clearedAgentIds.push(inner.agentId);
+            socket.write(
+              encodeWsTextFrame(
+                JSON.stringify({
+                  type: "session",
+                  message: {
+                    type: "clear_agent_attention_response",
+                    payload: {
+                      requestId: inner.requestId,
+                      agents: [],
+                    },
+                  },
+                }),
+              ),
+            );
+          }
+        }
+      }
+    };
+
+    socket.on("data", processChunk);
+    if (pending.length > 0) {
+      processChunk(Buffer.alloc(0));
+    }
+  });
+
+  return {
+    server,
+    receivedHellos,
+    clearedAgentIds,
+    async close() {
+      for (const sock of sockets) {
+        sock.destroy();
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+test("server/daemon-attention-client: real transport dials local IPC socket (named pipe / unix socket) and passwordless TCP cleanly", async () => {
+  const tempHome = mkdtempSync(path.join(os.tmpdir(), "paseo-policy-transport-"));
+  const ipcEndpoint =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\paseo-policy-unit-${process.pid}-${Date.now()}`
+      : path.join(tempHome, "owner.sock");
+
+  const ipcStub = createFakePaseoWsServer();
+  const tcpStub = createFakePaseoWsServer();
+  try {
+    // 1. Real IPC ownerEndpoint (Windows named pipe / POSIX socket) through real createLeanHostClient
+    await new Promise<void>((resolve, reject) => {
+      ipcStub.server.once("error", reject);
+      ipcStub.server.listen(ipcEndpoint, () => resolve());
+    });
+
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        listen: "127.0.0.1:1",
+        serverId: "srv_stub",
+        ownerEndpoint: ipcEndpoint,
+      }),
+      "utf8",
+    );
+    writeFileSync(path.join(tempHome, "local-credential"), "unused-legacy-token", "utf8");
+
+    await clearLocalAgentAttention("ag-ipc-real", {
+      paseoHome: tempHome,
+      connectTimeoutMs: 3000,
+    });
+
+    assert.equal(ipcStub.receivedHellos.length, 1);
+    assert.equal(ipcStub.receivedHellos[0].auth, undefined);
+    assert.deepEqual(ipcStub.clearedAgentIds, ["ag-ipc-real"]);
+
+    // 2. Missing Windows named pipe dials that pipe path directly instead of localhost:80 and rejects cleanly
+    const missingPipe = `\\\\.\\pipe\\paseo-policy-missing-${process.pid}-${Date.now()}`;
+    const dialedTargets: unknown[] = [];
+    const origConnect = net.connect;
+    (net as { connect: typeof net.connect }).connect = ((...args: Parameters<typeof net.connect>) => {
+      dialedTargets.push(args[0]);
+      return origConnect.apply(net, args);
+    }) as typeof net.connect;
+    try {
+      await assert.rejects(
+        clearLocalAgentAttention("ag-missing-pipe", {
+          resolveConnection: async () => ({ target: missingPipe }),
+          connectTimeoutMs: 2000,
+        }),
+      );
+    } finally {
+      (net as { connect: typeof net.connect }).connect = origConnect;
+    }
+    assert.deepEqual(dialedTargets, [missingPipe]);
+
+    // 3. Passwordless TCP loopback fallback (no ownerEndpoint, no local-credential) works end-to-end
+    await new Promise<void>((resolve, reject) => {
+      tcpStub.server.once("error", reject);
+      tcpStub.server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const addr = tcpStub.server.address();
+    assert(addr && typeof addr === "object");
+
+    rmSync(path.join(tempHome, "local-credential"), { force: true });
+    writeFileSync(
+      path.join(tempHome, "paseo.pid"),
+      JSON.stringify({
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        listen: `127.0.0.1:${addr.port}`,
+        serverId: "srv_stub",
+      }),
+      "utf8",
+    );
+
+    await clearLocalAgentAttention("ag-tcp-nopass", {
+      paseoHome: tempHome,
+      connectTimeoutMs: 3000,
+    });
+
+    assert.equal(tcpStub.receivedHellos.length, 1);
+    assert.equal(tcpStub.receivedHellos[0].auth, undefined);
+    assert.deepEqual(tcpStub.clearedAgentIds, ["ag-tcp-nopass"]);
+  } finally {
+    await ipcStub.close();
+    await tcpStub.close();
     rmSync(tempHome, { recursive: true, force: true });
   }
 });
