@@ -29,6 +29,7 @@ export const preferenceOverridesSchema = z.object({
   customUiFont: optional(z.string().max(FONT_FAMILY_MAX_LENGTH)),
   codeFont: optional(z.enum(["code", "plain", "custom"])),
   customCodeFont: optional(z.string().max(FONT_FAMILY_MAX_LENGTH)),
+  customTextSize: boolean,
   textScale: optional(z.number().transform((value) => Math.min(1.35, Math.max(0.85, value)))),
   frostedGlass: boolean,
   hostFonts: boolean,

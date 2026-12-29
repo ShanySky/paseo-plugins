@@ -506,7 +506,7 @@ function textSizeValue(scale: number): (typeof TEXT_SIZE_OPTIONS)[number]["value
 export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
   const preferences = useEnhancerPreferences();
   const storageError = useEnhancerPreferencesError();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   const { locale, copy } = useMemo(() => getSettingsCopy(preferences.language), [preferences.language]);
   const [wide, setWide] = useState(false);
   const preview = (
@@ -685,17 +685,27 @@ export function BeautifulChatSettingsPage({ theme }: PluginSurfaceProps) {
                 ]}
               />
             ) : null}
-            <ChoiceRow<(typeof TEXT_SIZE_OPTIONS)[number]["value"]>
-              title={copy.textSize.title}
-              description={copy.textSize.description}
-              value={textSizeValue(preferences.textScale)}
-              options={TEXT_SIZE_OPTIONS.map((option) => ({
-                value: option.value,
-                label: copy.textSize.options[option.value],
-              }))}
-              onChange={(textScale) => updateEnhancerPreferences({ textScale: Number(textScale) })}
+            <ToggleRow
+              title={copy.customTextSize.title}
+              description={copy.customTextSize.description}
+              disabledLabel={copy.chips.disabled}
+              value={preferences.customTextSize}
+              onChange={(customTextSize) => updateEnhancerPreferences({ customTextSize })}
               tokens={tokens}
             />
+            {preferences.customTextSize ? (
+              <ChoiceRow<(typeof TEXT_SIZE_OPTIONS)[number]["value"]>
+                title={copy.textSize.title}
+                description={copy.textSize.description}
+                value={textSizeValue(preferences.textScale)}
+                options={TEXT_SIZE_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: copy.textSize.options[option.value],
+                }))}
+                onChange={(textScale) => updateEnhancerPreferences({ textScale: Number(textScale) })}
+                tokens={tokens}
+              />
+            ) : null}
             <ChoiceRow<LineSpacingPreference>
               title={copy.lineSpacing.title}
               description={copy.lineSpacing.description}

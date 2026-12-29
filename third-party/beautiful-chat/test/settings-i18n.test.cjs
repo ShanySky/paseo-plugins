@@ -271,7 +271,26 @@ test("BeautifulChatSettingsPage renders localized copy for zh-CN, en, and auto",
   assert.ok(autoZhTexts.includes("界面语言"));
   assert.ok(autoZhTexts.some((t) => t.includes("当前跟随系统：简体中文")));
 
-  const autoEnTexts = renderSettingsPage({ language: "auto" }, "en-US");
+  const autoEnTexts = renderSettingsPage({ language: "en" }, "en-US");
   assert.ok(autoEnTexts.includes("Language"));
-  assert.ok(autoEnTexts.some((t) => t.includes("Following system language: English")));
+  assert.ok(autoEnTexts.includes("Custom text size"));
+  assert.ok(!autoEnTexts.includes("Text size"));
+
+  const customOnEn = renderSettingsPage({ language: "en", customTextSize: true }, "en-US");
+  assert.ok(customOnEn.includes("Custom text size"));
+  assert.ok(customOnEn.includes("Text size"));
+  assert.ok(customOnEn.includes("XL"));
+
+  const customOffZh = renderSettingsPage({ language: "zh-CN", customTextSize: false }, "zh-CN");
+  assert.ok(customOffZh.includes("自定义文字大小"));
+  assert.ok(!customOffZh.includes("文字大小"));
+
+  const customOnZh = renderSettingsPage({ language: "zh-CN", customTextSize: true }, "zh-CN");
+  assert.ok(customOnZh.includes("自定义文字大小"));
+  assert.ok(customOnZh.includes("文字大小"));
+  assert.ok(customOnZh.includes("特大"));
+
+  const autoEnSystem = renderSettingsPage({ language: "auto" }, "en-US");
+  assert.ok(autoEnSystem.includes("Language"));
+  assert.ok(autoEnSystem.some((t) => t.includes("Following system language: English")));
 });

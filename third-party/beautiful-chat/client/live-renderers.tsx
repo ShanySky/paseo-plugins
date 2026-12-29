@@ -74,7 +74,7 @@ export function LiveToolCallRenderer({
   const cwd = useAgent(agentId, (agent) => agent.cwd);
   const workspaceId = useAgent(agentId, (agent) => agent.workspaceId);
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
@@ -186,7 +186,7 @@ export function LiveReasoningRenderer({
   timestamp,
 }: PluginTimelineItemProps<LiveReasoningPayload>) {
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
@@ -275,7 +275,7 @@ export function LiveTodoRenderer({
   theme,
 }: PluginTimelineItemProps<LiveTodoPayload>) {
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
@@ -313,7 +313,7 @@ export function LiveAssistantRenderer({
   timestamp,
 }: PluginTimelineItemProps<LiveAssistantPayload>) {
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
@@ -393,7 +393,7 @@ export function LiveAssistantRenderer({
  */
 export function LiveNoticeRenderer({ agentId, item, theme }: PluginTimelineItemProps<LiveNoticePayload>) {
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);
@@ -467,7 +467,7 @@ export function LiveUserMessageRenderer({
   timestamp,
 }: PluginTimelineItemProps<LiveUserMessagePayload>) {
   const preferences = useEnhancerPreferences();
-  const tokens = useThemeTokens(theme.colors, preferences);
+  const tokens = useThemeTokens(theme, preferences);
   useSelectionActions(tokens, preferences.selectionActions);
   usePointerGlow(preferences.pointerGlow);
   useFrostedGlass(preferences.frostedGlass);

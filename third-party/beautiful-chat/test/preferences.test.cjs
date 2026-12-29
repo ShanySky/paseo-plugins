@@ -391,9 +391,10 @@ test("invalid SDK settings stay visible as an error and do not take over text ro
 });
 
 
-test("text size has four reading presets and scales fonts in half points", () => {
+test("text size has four reading presets and scales fonts in half points when customTextSize is enabled", () => {
   const h = harness();
   const p = h.preferences;
+  assert.equal(p.DEFAULT_PREFERENCES.customTextSize, false);
   assert.deepEqual(p.TEXT_SIZE_OPTIONS, [
     { value: "0.9", label: "Small" },
     { value: "1", label: "Default" },
@@ -403,11 +404,61 @@ test("text size has four reading presets and scales fonts in half points", () =>
   const { buildThemeTokens } = h.load("client/components/theme-tokens.ts");
   const colors = { surface0: "#111111", foreground: "#eeeeee", foregroundMuted: "#aaaaaa", accent: "#00ff00", statusDanger: "#ff0000" };
   for (const scale of [0.85, 0.9, 1, 1.15, 1.3, 1.35]) {
-    const tokens = buildThemeTokens(colors, { ...p.DEFAULT_PREFERENCES, textScale: scale });
+    const tokens = buildThemeTokens(colors, { ...p.DEFAULT_PREFERENCES, customTextSize: true, textScale: scale });
     assert.equal(tokens.textScale, scale);
     assert.equal(tokens.fs(13.5), Math.round(13.5 * scale * 2) / 2);
     assert.equal(tokens.fs(20), Math.round(20 * scale * 2) / 2);
+    assert.equal(tokens.codeFontSize, Math.round(12 * scale * 2) / 2);
   }
+});
+
+test("default customTextSize off follows host content and code font sizes 1:1 without double-scaling code", () => {
+  const h = harness("ios");
+  const p = h.preferences;
+  const { buildThemeTokens } = h.load("client/components/theme-tokens.ts");
+  const { readThemeFontSizes } = h.load("client/host-appearance.ts");
+  const colors = { surface0: "#111111", foreground: "#eeeeee", foregroundMuted: "#aaaaaa", accent: "#00ff00", statusDanger: "#ff0000" };
+
+  // Ignores saved textScale (e.g. legacy 1.3) while customTextSize is off.
+  for (const [content, code] of [[15, 12], [16, 12], [18, 14], [21, 16]]) {
+    const tokens = buildThemeTokens(
+      colors,
+      { ...p.DEFAULT_PREFERENCES, customTextSize: false, textScale: 1.3 },
+      code,
+      content,
+    );
+    assert.equal(tokens.fs(13.5), content);
+    assert.equal(tokens.codeFontSize, code);
+  }
+
+  // Runtime PluginTheme.fontSize extraction works on desktop and native mobile.
+  assert.deepEqual(readThemeFontSizes({ colors, fontSize: { content: 19, code: 14 } }), {
+    contentFontSize: 19,
+    codeFontSize: 14,
+  });
+  assert.deepEqual(readThemeFontSizes({ colors, fontSize: { content: 99, code: 2 } }), {
+    contentFontSize: 32,
+    codeFontSize: 9,
+  });
+  assert.deepEqual(readThemeFontSizes({ colors }), {});
+});
+
+test("customTextSize persists across clients, ignores legacy localStorage, and resets to false", async () => {
+  const server = host();
+  const p = harness("ios").preferences;
+  await p.initializeEnhancerPreferences(server.rpc);
+  assert.equal(p.getEnhancerPreferences().customTextSize, false);
+  await p.updateEnhancerPreferences({ customTextSize: true });
+  assert.equal(p.getEnhancerPreferences().customTextSize, true);
+  assert.equal(server.values.preferences.customTextSize, true);
+
+  const web = harness("web", JSON.stringify({ customTextSize: true, textScale: 1.3 })).preferences;
+  await web.initializeEnhancerPreferences(host().rpc);
+  assert.equal(web.getEnhancerPreferences().customTextSize, false);
+  assert.equal(web.getEnhancerPreferences().textScale, 1);
+
+  await p.resetEnhancerPreferences();
+  assert.equal(p.getEnhancerPreferences().customTextSize, false);
 });
 
 test("text size clamps finite values and persists across iOS and web host clients", async () => {

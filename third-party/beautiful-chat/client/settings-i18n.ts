@@ -67,6 +67,10 @@ export interface SettingsCopy {
     hostPriorityHint: string;
     customAccessibilityLabel: string;
   };
+  customTextSize: {
+    title: string;
+    description: string;
+  };
   textSize: {
     title: string;
     description: string;
@@ -281,6 +285,11 @@ const EN_COPY: SettingsCopy = {
     hostPriorityHint:
       "Paseo's code font takes priority when it is set. A custom font takes priority over it.",
     customAccessibilityLabel: "Custom code font family",
+  },
+  customTextSize: {
+    title: "Custom text size",
+    description:
+      "Use this plugin's own text scale instead of Paseo's Appearance content and code font sizes. Leave off to keep user and assistant messages unified.",
   },
   textSize: {
     title: "Text size",
@@ -575,6 +584,11 @@ const ZH_CN_COPY: SettingsCopy = {
     },
     hostPriorityHint: "当 Paseo 已设置代码字体时会优先使用它；自定义字体优先级更高。",
     customAccessibilityLabel: "自定义代码字体族",
+  },
+  customTextSize: {
+    title: "自定义文字大小",
+    description:
+      "开启后使用插件独立的文字缩放档位；关闭时统一跟随 Paseo 外观中的内容字号与代码字号，让用户与助手消息字号保持一致。",
   },
   textSize: {
     title: "文字大小",

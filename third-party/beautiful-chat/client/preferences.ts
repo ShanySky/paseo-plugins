@@ -97,7 +97,13 @@ export interface EnhancerPreferences {
   codeFont: CodeFontPreference;
   /** A CSS font-family, read only when `codeFont` is `custom`. */
   customCodeFont: string;
-  /** Scales every text style the plugin renders; 1 is the authored size. */
+  /**
+   * When true, applies `textScale` instead of following Paseo's Appearance
+   * content and code font sizes. Off by default so user and assistant messages
+   * stay unified across desktop and mobile.
+   */
+  customTextSize: boolean;
+  /** Scales every text style the plugin renders when `customTextSize` is on; 1 is the authored size. */
   textScale: number;
   frostedGlass: boolean;
   /** Uses Paseo's interface and code fonts on web and desktop. */
@@ -184,6 +190,7 @@ export const DEFAULT_PREFERENCES: Readonly<EnhancerPreferences> = {
   customUiFont: "",
   codeFont: "code",
   customCodeFont: "",
+  customTextSize: false,
   textScale: 1,
   frostedGlass: true,
   hostFonts: false,
@@ -248,8 +255,8 @@ function loadLegacyPreferences(): PreferenceOverrides | undefined {
     // Each field is checked on its own, so one bad value costs only itself.
     const valid: Record<string, unknown> = {};
     for (const [key, schema] of Object.entries(preferenceOverridesSchema.shape)) {
-      // Text size never existed in browser storage, so it is not imported.
-      if (key === "textScale") continue;
+      // Text size controls never existed in browser storage, so they are not imported.
+      if (key === "textScale" || key === "customTextSize") continue;
       const parsed = schema.safeParse((candidate as Record<string, unknown>)[key]);
       if (parsed.success && parsed.data !== undefined) valid[key] = parsed.data;
     }
