@@ -35,6 +35,7 @@ try {
       `data:text/javascript,import { register } from "node:module"; register(${JSON.stringify(loaderUrl)});`,
       "--test",
       path.join(testDist, "tests", "unit.test.js"),
+      path.join(testDist, "tests", "store-cache.test.js"),
       path.join(testDist, "tests", "web-e2e.test.js"),
     ],
     {

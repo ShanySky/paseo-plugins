@@ -37,6 +37,20 @@ const splitListeners = new Set<SplitListener>();
 const themeListeners = new Set<ThemeListener>();
 const preferencesListeners = new Set<PreferencesListener>();
 
+export const MAX_BITMAP_CACHE_ENTRIES = 200;
+export const MAX_BITMAP_CACHE_BYTES = 256 * 1024 * 1024;
+
+let totalBitmapCacheBytes = 0;
+let runtimeEpoch = 0;
+
+function estimateBitmapBytes(meta: CachedBitmapMeta): number {
+  const uriBytes = meta.uri.length;
+  if (typeof meta.bytes === "number" && Number.isFinite(meta.bytes) && meta.bytes > 0) {
+    return Math.max(meta.bytes, uriBytes);
+  }
+  return uriBytes;
+}
+
 let currentTheme: PluginTheme | null = null;
 let currentPreferences: ChatImageViewerPreferences = { ...CHAT_IMAGE_VIEWER_DEFAULTS };
 let lastRenderedWorkspaceId: string | null = null;
@@ -138,16 +152,64 @@ export function getWorkspaceImagesCache(workspaceId: string): ImageItem[] {
 }
 
 export function getCachedBitmap(pathKey: string): CachedBitmapMeta | null {
-  return bitmapCacheByPath.get(pathKey) ?? null;
+  const cached = bitmapCacheByPath.get(pathKey);
+  if (!cached) return null;
+  // Refresh LRU recency on hit.
+  bitmapCacheByPath.delete(pathKey);
+  bitmapCacheByPath.set(pathKey, cached);
+  return cached;
 }
 
 export function setCachedBitmap(pathKey: string, meta: CachedBitmapMeta): void {
+  const prev = bitmapCacheByPath.get(pathKey);
+  if (prev) {
+    totalBitmapCacheBytes = Math.max(0, totalBitmapCacheBytes - estimateBitmapBytes(prev));
+    bitmapCacheByPath.delete(pathKey);
+  }
   bitmapCacheByPath.set(pathKey, meta);
+  totalBitmapCacheBytes += estimateBitmapBytes(meta);
+
+  while (
+    bitmapCacheByPath.size > 1 &&
+    (bitmapCacheByPath.size > MAX_BITMAP_CACHE_ENTRIES ||
+      totalBitmapCacheBytes > MAX_BITMAP_CACHE_BYTES)
+  ) {
+    const oldestKey = bitmapCacheByPath.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = bitmapCacheByPath.get(oldestKey);
+    bitmapCacheByPath.delete(oldestKey);
+    if (oldest) {
+      totalBitmapCacheBytes = Math.max(0, totalBitmapCacheBytes - estimateBitmapBytes(oldest));
+    }
+  }
+}
+
+export function clearBitmapCache(): void {
+  bitmapCacheByPath.clear();
+  totalBitmapCacheBytes = 0;
+}
+
+export function clearRuntimeCaches(): void {
+  runtimeEpoch += 1;
+  clearBitmapCache();
+  workspaceImagesCache.clear();
+  splitSelectionByWorkspace.clear();
+  lastFocusedAgentByWorkspace.clear();
+  lastRenderedWorkspaceId = null;
+}
+
+export function getBitmapCacheStats(): { entries: number; estimatedBytes: number } {
+  return {
+    entries: bitmapCacheByPath.size,
+    estimatedBytes: totalBitmapCacheBytes,
+  };
 }
 
 export async function fetchWorkspaceImages(workspaceId: string): Promise<ImageItem[]> {
   if (!boundClient) return getWorkspaceImagesCache(workspaceId);
+  const epoch = runtimeEpoch;
   const res = await boundClient.rpc(scanWorkspaceImagesRpc, { workspaceId });
+  if (epoch !== runtimeEpoch) return res.images;
   setWorkspaceImagesCache(workspaceId, res.images);
   return res.images;
 }
@@ -162,6 +224,7 @@ export async function resolveImageBitmap(item: Pick<ImageItem, "kind" | "src" | 
   if (!boundClient) {
     throw new Error("插件客户端未就绪");
   }
+  const epoch = runtimeEpoch;
   const res = await boundClient.rpc(readImageFileRpc, { path: pathToRead, cwd: item.cwd });
   const meta: CachedBitmapMeta = {
     uri: res.dataUri,
@@ -169,7 +232,9 @@ export async function resolveImageBitmap(item: Pick<ImageItem, "kind" | "src" | 
     height: res.height,
     bytes: res.bytes,
   };
-  setCachedBitmap(pathToRead, meta);
+  if (epoch === runtimeEpoch) {
+    setCachedBitmap(pathToRead, meta);
+  }
   return meta;
 }
 

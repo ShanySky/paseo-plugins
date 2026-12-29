@@ -6,9 +6,8 @@ import { Platform } from "react-native";
 import { ChatImageViewerSettingsScreen } from "./client/settings-screen";
 import {
   bindPluginClient,
-  fetchWorkspaceImages,
+  clearRuntimeCaches,
   getRecordedAgent,
-  getWorkspaceImagesCache,
   markWorkspaceActive,
   openImageInSplitPane,
   resolveTargetWorkspaceId,
@@ -183,10 +182,6 @@ export default function contribute(client: PluginClientContext) {
       trackWorkspace(event.workspaceId);
     } else if (isWeb && event.type === "workspace_archived" && event.workspaceId) {
       untrackWorkspace(event.workspaceId);
-    } else if ((event.type === "turn_before" || event.type === "turn_after") && event.workspaceId) {
-      if (getWorkspaceImagesCache(event.workspaceId).length > 0) {
-        void fetchWorkspaceImages(event.workspaceId).catch(() => {});
-      }
     }
   });
 
@@ -231,6 +226,7 @@ export default function contribute(client: PluginClientContext) {
       reg.remove();
     }
     headerButtons.clear();
+    clearRuntimeCaches();
     bindPluginClient(null);
   };
 }
