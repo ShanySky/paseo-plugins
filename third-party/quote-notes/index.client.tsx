@@ -8,6 +8,7 @@ import { installSideChatHeaderButtons } from "./client/side-chat-header";
 import { createAnnotationPreferences } from "./client/annotation-preferences";
 import { installAnnotationSettings } from "./client/annotation-settings";
 import { createSettingsLanguage } from "./client/settings-language";
+import { clearHostBundleCache } from "./client/host-bundle-cache";
 import { installPluginCardName } from "./client/plugin-card-name";
 import { createMobileQuotePanel, type MobileQuotePanelProps } from "./client/mobile-quote-panel";
 import { setPendingMobileQuote } from "./client/mobile-quote-logic";
@@ -62,6 +63,7 @@ export default function contribute(client: PluginClientContext) {
       removeSettings();
       language.dispose();
       preferences.dispose();
+      clearHostBundleCache();
     };
   }
 

@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  getSameOriginHostScriptUrls,
+  loadHostBundle,
+  splitHostBundleChunks,
+} from "./host-bundle-cache";
 import { currentHostId, resolveModuleIds, reason, type InstallationOwner, type StoreBinding } from "./host-draft-bridge";
 import { fingerprint, type ExternalOrigin, type ExternalSnapshot, type FileIdentity, type WorkspaceIdentity } from "./external-origin";
 import type { ExternalLiveSource, SourceGeometry } from "./quote-sources";
@@ -572,7 +577,7 @@ export function createSourceHost(requireModule: (id: number) => unknown, source:
 }
 
 export function resolveSemanticModuleIds(source: string, signatures: Record<string, readonly string[]>): Record<string, number> {
-  const chunks = source.split(/(?=__d\(function\()/), ids: Record<string, number> = {};
+  const chunks = splitHostBundleChunks(source), ids: Record<string, number> = {};
   for (const [name, tokens] of Object.entries(signatures)) {
     const matching = chunks.flatMap((chunk) => {
       if (!chunk.startsWith("__d(function(") || !tokens.every((token) => chunk.includes(token))) return [];
@@ -585,12 +590,13 @@ export function resolveSemanticModuleIds(source: string, signatures: Record<stri
 }
 
 export async function discoverSourceHost({ owner, signal }: { owner: InstallationOwner; signal: AbortSignal }): Promise<SourceHost> {
-  const runtime = z.object({ __r: callable }).parse(globalThis), base = new URL(window.location.href);
-  const urls = Array.from(document.scripts).flatMap((script) => { if (!script.src) return []; const url = new URL(script.src, base); return url.origin === base.origin && url.protocol === base.protocol ? [url.href] : []; });
+  const runtime = z.object({ __r: callable }).parse(globalThis);
+  const urls = getSameOriginHostScriptUrls();
   let lastError: unknown = null;
   for (const url of urls) {
-    const response = await fetch(url, { signal }); if (!response.ok) continue;
-    const source = await response.text(); if (signal.aborted) throw new Error("注释插件已关闭。");
+    const bundle = await loadHostBundle(url, signal, "注释插件已关闭。");
+    if (!bundle) continue;
+    const { source } = bundle;
     if (!source.includes("useWorkspaceLayoutStore")) continue;
     try {
       return createSourceHost((id) => runtime.__r(id), source, owner);

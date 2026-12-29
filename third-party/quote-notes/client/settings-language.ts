@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getSameOriginHostScriptUrls, loadHostBundle } from "./host-bundle-cache";
 import { resolveModuleIds } from "./host-draft-bridge";
 
 export type SettingsLocale = "en" | "zh";
@@ -16,16 +17,12 @@ export const englishSettingsLocale = (): SettingsLocale => "en";
 
 async function discoverI18n(signal: AbortSignal): Promise<() => unknown> {
   const runtime = z.object({ __r: callable }).parse(globalThis);
-  const base = new URL(window.location.href);
+  const urls = getSameOriginHostScriptUrls();
   let lastError: unknown = null;
-  for (const script of Array.from(document.scripts)) {
-    if (!script.src) continue;
-    const url = new URL(script.src, base);
-    if (url.origin !== base.origin) continue;
-    const response = await fetch(url.href, { signal });
-    if (!response.ok) continue;
-    const source = await response.text();
-    if (signal.aborted) throw new Error("Settings language discovery disposed");
+  for (const url of urls) {
+    const bundle = await loadHostBundle(url, signal, "Settings language discovery disposed");
+    if (!bundle) continue;
+    const { source } = bundle;
     if (!source.includes("getI18n")) continue;
     let ids: Record<string, number>;
     try {

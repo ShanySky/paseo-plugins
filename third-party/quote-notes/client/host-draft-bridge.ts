@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  getSameOriginHostScriptUrls,
+  loadHostBundle,
+  splitHostBundleChunks,
+} from "./host-bundle-cache";
 import { decodeAnnotation, encodeAnnotation } from "./format";
 import { QUOTE_PLUGIN_ID, quotePluginIdSchema } from "./quote-identity";
 
@@ -305,7 +310,7 @@ function sameContent(left: unknown, right: unknown): boolean {
 export function reason(cause: unknown): string { return cause instanceof Error ? cause.message : String(cause); }
 
 export function resolveModuleIds(source: string, signatures: Record<string, readonly string[]>): Record<string, number> {
-  const chunks = source.split(/(?=__d\(function\()/);
+  const chunks = splitHostBundleChunks(source);
   const result: Record<string, number> = {};
   for (const [name, exports] of Object.entries(signatures)) {
     const matching = chunks.flatMap((chunk) => {
@@ -381,18 +386,12 @@ export function createDraftHost(requireModule: (id: number) => unknown, ids: Rec
 
 export async function discoverDraftHost(signal: AbortSignal): Promise<DraftHost> {
   const runtime = z.object({ __r: callable }).parse(globalThis);
-  const base = new URL(window.location.href);
-  const urls = Array.from(document.scripts).flatMap((script) => {
-    if (!script.src) return [];
-    const url = new URL(script.src, base);
-    return url.protocol === base.protocol && url.host === base.host ? [url.href] : [];
-  });
+  const urls = getSameOriginHostScriptUrls();
   let lastError: unknown = null;
   for (const url of urls) {
-    const response = await fetch(url, { signal });
-    if (!response.ok) continue;
-    const source = await response.text();
-    if (signal.aborted) throw new Error("引用插件已关闭。");
+    const bundle = await loadHostBundle(url, signal, "引用插件已关闭。");
+    if (!bundle) continue;
+    const { source } = bundle;
     if (!source.includes("flushDraftPersistStorage")) continue;
     let ids: Record<string, number>;
     try {
@@ -411,16 +410,13 @@ export async function discoverInstallationOwner(input: { client: { readonly pase
   const { client, signal } = input;
   const paseo = z.custom<object>((value) => value !== null && (typeof value === "object" || typeof value === "function")).parse(client.paseo);
   if (signal.aborted) throw new Error("注释插件已关闭。");
-  const requireModule = callable.parse(Reflect.get(globalThis, "__r")), base = new URL(window.location.href);
+  const requireModule = callable.parse(Reflect.get(globalThis, "__r"));
+  const urls = getSameOriginHostScriptUrls();
   let lastError: unknown = null;
-  for (const script of document.scripts) {
-    if (!script.src) continue;
-    const url = new URL(script.src, base);
-    if (url.host !== base.host || url.protocol !== base.protocol) continue;
-    const response = await fetch(url, { signal });
-    if (!response.ok) continue;
-    const source = await response.text();
-    if (signal.aborted) throw new Error("注释插件已关闭。");
+  for (const url of urls) {
+    const bundle = await loadHostBundle(url, signal, "注释插件已关闭。");
+    if (!bundle) continue;
+    const { source } = bundle;
     if (!source.includes("pluginRegistry") || !source.includes("useInstalledPlugins")) continue;
     let ids: Record<string, number>;
     try {

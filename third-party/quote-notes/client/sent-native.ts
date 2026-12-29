@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getSameOriginHostScriptUrls, loadHostBundle } from "./host-bundle-cache";
 import { resolveModuleIds } from "./host-draft-bridge";
 
 export const SENT_MODULES = {
@@ -54,17 +55,13 @@ export function inspectCompactSentNative(message: unknown, compactModule: unknow
 
 export async function discoverSentNative(signal: AbortSignal): Promise<SentNative> {
   const requireModule = callable.parse(Reflect.get(globalThis, "__r"));
-  const base = new URL(window.location.href);
+  const urls = getSameOriginHostScriptUrls();
   let resolvedError: unknown = null;
   let lastError: unknown = null;
-  for (const script of document.scripts) {
-    if (!script.src) continue;
-    const url = new URL(script.src, base);
-    if (url.protocol !== base.protocol || url.host !== base.host) continue;
-    const response = await fetch(url.href, { signal });
-    if (!response.ok) continue;
-    const source = await response.text();
-    if (signal.aborted) throw new Error("引用插件已关闭。");
+  for (const url of urls) {
+    const bundle = await loadHostBundle(url, signal, "引用插件已关闭。");
+    if (!bundle) continue;
+    const { source } = bundle;
     if (!source.includes("MessageOuterSpacingProvider")) continue;
     let compactIds: Record<string, number> | null = null;
     try {
