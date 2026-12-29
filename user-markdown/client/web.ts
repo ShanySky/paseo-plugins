@@ -85,10 +85,14 @@ interface DomEnv {
     readonly body: DomElement | null;
     readonly documentElement: DomElement;
     getElementById(id: string): DomElement | null;
+    querySelector(selector: string): DomElement | null;
     querySelectorAll(selector: string): ArrayLike<DomElement>;
     createElement(tag: string): DomElement;
     addEventListener(type: string, listener: (event: DomEvent) => void, capture?: boolean): void;
     removeEventListener(type: string, listener: (event: DomEvent) => void, capture?: boolean): void;
+  };
+  readonly localStorage?: {
+    getItem(key: string): string | null;
   };
   readonly navigator?: {
     readonly clipboard?: {
@@ -97,12 +101,21 @@ interface DomEnv {
   };
   readonly MutationObserver: new (cb: (records: DomObserverRecord[]) => void) => DomMutationObserver;
   readonly ResizeObserver?: new (cb: () => void) => DomResizeObserver;
+  addEventListener?(type: string, listener: (event: { key?: string | null }) => void): void;
+  removeEventListener?(type: string, listener: (event: { key?: string | null }) => void): void;
   getComputedStyle(element: DomElement): DomStyle;
   setTimeout(cb: () => void, ms: number): number;
   clearTimeout(id: number): void;
 }
 
 const STYLE_ID = "paseo-user-markdown-style";
+const HOST_APP_SETTINGS_KEY = "@paseo:app-settings";
+const CONTENT_FONT_VAR = "--umd-content-font-size";
+const CODE_FONT_VAR = "--umd-code-font-size";
+const DEFAULT_CONTENT_FONT_SIZE = 15;
+const DEFAULT_CODE_FONT_SIZE = 12;
+const MIN_HOST_FONT_SIZE = 9;
+const MAX_HOST_FONT_SIZE = 32;
 const NATIVE_SELECTOR = '[data-testid="user-message"]';
 const TRAILING_ROW_SELECTOR = '[data-testid="user-message-trailing-row"]';
 const QUOTE_CAPSULE_SELECTOR = '[data-paseo-sent-quotes="capsule"]';
@@ -266,7 +279,7 @@ ${TRAILING_ROW_SELECTOR}[${TRAILING_VISIBLE_ATTR}="1"] {
   min-width: 0;
   max-width: 100%;
   color: var(--colors-foreground, inherit);
-  font-size: 14px;
+  font-size: var(${CONTENT_FONT_VAR}, ${DEFAULT_CONTENT_FONT_SIZE}px);
   line-height: 1.6;
   user-select: text;
   -webkit-user-select: text;
@@ -446,7 +459,7 @@ ${TRAILING_ROW_SELECTOR}[${TRAILING_VISIBLE_ATTR}="1"] {
   padding: 10px 13px;
   overflow-x: auto;
   font-family: var(--fonts-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: 12.5px;
+  font-size: var(${CODE_FONT_VAR}, ${DEFAULT_CODE_FONT_SIZE}px);
   line-height: 1.52;
   tab-size: 2;
 }
@@ -466,7 +479,7 @@ ${TRAILING_ROW_SELECTOR}[${TRAILING_VISIBLE_ATTR}="1"] {
 [${VIEW_ATTR}="1"] .umd-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 0.93em;
 }
 
 [${VIEW_ATTR}="1"] .umd-table th,
@@ -788,6 +801,44 @@ function findSlotInsertBeforeTarget(slot: DomElement, native: DomElement): DomEl
   return native;
 }
 
+export interface HostFontSizes {
+  readonly contentFontSize: number | null;
+  readonly codeFontSize: number | null;
+}
+
+function clampFontSize(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return Math.min(MAX_HOST_FONT_SIZE, Math.max(MIN_HOST_FONT_SIZE, value));
+}
+
+function parsePixelFontSize(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const match = /^(\d+(?:\.\d+)?)px$/i.exec(raw.trim());
+  if (!match) return null;
+  return clampFontSize(Number(match[1]));
+}
+
+export function parseHostFontSizes(raw: string | null | undefined): HostFontSizes {
+  if (!raw) {
+    return { contentFontSize: null, codeFontSize: null };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { contentFontSize: null, codeFontSize: null };
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      contentFontSize: clampFontSize(record.contentFontSize),
+      codeFontSize: clampFontSize(record.codeFontSize),
+    };
+  } catch {
+    return { contentFontSize: null, codeFontSize: null };
+  }
+}
+
 export interface WebEnhancerHandle {
   updatePreferences(prefs: UserMarkdownPreferences): void;
   dispose(): void;
@@ -812,16 +863,59 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
   const nativeByImagesHost = new WeakMap<DomElement, DomElement>();
   const externalImageTriggers = new WeakMap<DomElement, DomElement[]>();
 
+  const clearHostFontVars = () => {
+    env.document.documentElement.style.removeProperty(CONTENT_FONT_VAR);
+    env.document.documentElement.style.removeProperty(CODE_FONT_VAR);
+  };
+
+  const syncHostFontSizes = (): boolean => {
+    if (!prefs.enabled) {
+      clearHostFontVars();
+      return false;
+    }
+    let stored: HostFontSizes = { contentFontSize: null, codeFontSize: null };
+    try {
+      stored = parseHostFontSizes(env.localStorage?.getItem(HOST_APP_SETTINGS_KEY));
+    } catch {
+      // 忽略禁用或受限的 storage 读取异常
+    }
+
+    let contentSize = stored.contentFontSize;
+    if (contentSize === null) {
+      const nativeText = env.document.querySelector(`${NATIVE_SELECTOR} [data-message-text]`);
+      if (nativeText && !nativeText.closest(`[${VIEW_ATTR}]`)) {
+        contentSize = parsePixelFontSize(env.getComputedStyle(nativeText).getPropertyValue("font-size"));
+      }
+    }
+
+    const nextContent = `${contentSize ?? DEFAULT_CONTENT_FONT_SIZE}px`;
+    const nextCode = `${stored.codeFontSize ?? DEFAULT_CODE_FONT_SIZE}px`;
+    const rootStyle = env.document.documentElement.style;
+    let changed = false;
+    if (rootStyle.getPropertyValue(CONTENT_FONT_VAR) !== nextContent) {
+      rootStyle.setProperty(CONTENT_FONT_VAR, nextContent);
+      changed = true;
+    }
+    if (rootStyle.getPropertyValue(CODE_FONT_VAR) !== nextCode) {
+      rootStyle.setProperty(CODE_FONT_VAR, nextCode);
+      changed = true;
+    }
+    return changed;
+  };
+
   const ensureStyle = () => {
     if (!prefs.enabled) {
       env.document.getElementById(STYLE_ID)?.remove();
+      clearHostFontVars();
       return;
     }
-    if (env.document.getElementById(STYLE_ID)) return;
-    const style = env.document.createElement("style");
-    style.id = STYLE_ID;
-    style.textContent = STYLESHEET;
-    env.document.head?.append(style);
+    if (!env.document.getElementById(STYLE_ID)) {
+      const style = env.document.createElement("style");
+      style.id = STYLE_ID;
+      style.textContent = STYLESHEET;
+      env.document.head?.append(style);
+    }
+    syncHostFontSizes();
   };
 
   const clearAttrAll = (scope: DomElement, attr: string) => {
@@ -875,6 +969,7 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
       orphanImages[i]!.remove();
     }
     env.document.getElementById(STYLE_ID)?.remove();
+    clearHostFontVars();
   };
 
   const isMessageExpanded = (native: DomElement, key: string | null): boolean => {
@@ -1200,6 +1295,45 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
     }
   });
 
+  const onHostAppearanceChange = () => {
+    if (disposed || !prefs.enabled) return;
+    if (syncHostFontSizes()) {
+      schedule();
+    }
+  };
+
+  const headObserver = env.document.head
+    ? new env.MutationObserver((records) => {
+        if (disposed || !prefs.enabled) return;
+        for (const record of records) {
+          if (isOwnNode(record.target)) continue;
+          if (record.type === "childList") {
+            const allOwn =
+              Array.from(record.addedNodes).every(isOwnNode) &&
+              Array.from(record.removedNodes).every(isOwnNode);
+            if (allOwn) continue;
+          }
+          onHostAppearanceChange();
+          return;
+        }
+      })
+    : null;
+
+  if (headObserver && env.document.head) {
+    headObserver.observe(env.document.head, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+  }
+
+  const onStorage = (event: { key?: string | null }) => {
+    if (event.key && event.key !== HOST_APP_SETTINGS_KEY) return;
+    onHostAppearanceChange();
+  };
+
+  env.addEventListener?.("storage", onStorage);
+
   observer.observe(env.document.documentElement, {
     childList: true,
     subtree: true,
@@ -1288,7 +1422,9 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
       if (disposed) return;
       disposed = true;
       observer.disconnect();
+      headObserver?.disconnect();
       resizeObserver?.disconnect();
+      env.removeEventListener?.("storage", onStorage);
       env.document.removeEventListener("click", onClick, true);
       cleanupAll();
     },
