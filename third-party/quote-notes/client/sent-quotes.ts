@@ -1,8 +1,10 @@
+import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { z } from "zod";
 import { ANNOTATION_ICON, annotationPalette } from "./annotation-visuals";
+import { splitSentAnnotation, summarizeInlineText } from "./format";
 import { discoverSentNative, type SentNative } from "./sent-native";
 import { quotePluginIdSchema } from "./quote-identity";
-import type { InstallationOwner } from "./host-draft-bridge";
+import { currentHostId, type InstallationOwner } from "./host-draft-bridge";
 
 const NATIVE = '[data-testid="user-message"]';
 const OWNED = "data-paseo-sent-quotes";
@@ -26,25 +28,79 @@ type SentRow = Readonly<{ serverId: string; agentId: string; row: HTMLElement; l
   quotes: readonly Quote[]; frames: readonly HTMLElement[]; rootOnly: boolean; content: string; root: Root; current: unknown }>;
 type Override = Readonly<{ element: HTMLElement; value: string; priority: string; token: string }>;
 type Decoration = { row: SentRow; element: HTMLDivElement; popup: HTMLDivElement; button: HTMLButtonElement; panel: HTMLDivElement;
-  expanded: boolean; overrides: readonly Override[]; close(): void };
+  expanded: boolean; mode: "closed" | "hover" | "pinned"; closeTimer: number; overrides: readonly Override[]; close(): void };
+type TimelineDecoration = {
+  host: HTMLElement;
+  anchor: HTMLElement;
+  element: HTMLDivElement;
+  popup: HTMLDivElement;
+  button: HTMLButtonElement;
+  panel: HTMLDivElement;
+  expanded: boolean;
+  mode: "closed" | "hover" | "pinned";
+  closeTimer: number;
+  signature: string;
+  close(): void;
+};
+type AgentTimelineFeed = {
+  quotesById: Map<string, readonly Quote[]>;
+  stop: () => void;
+  timer: number | null;
+  inFlight: boolean;
+  dirty: boolean;
+  seq: number;
+};
 
 const CSS = `
-:host{font:12px/1.45 var(--quote-font,system-ui,sans-serif);color:var(--quote-fg)}*{box-sizing:border-box}
-button{font:inherit;color:inherit;cursor:pointer}.chip{height:29px;display:inline-flex;align-items:center;gap:5px;padding:0 10px;border:1px solid var(--quote-border);border-radius:999px;background:var(--quote-chip);color:var(--quote-muted);white-space:nowrap}
-button:hover{background:var(--quote-hover)}button:focus-visible{outline:2px solid var(--quote-muted);outline-offset:2px}
-.panel{position:fixed;z-index:2147482999;border:1px solid var(--quote-border);border-radius:12px;background:var(--quote-bg);box-shadow:0 12px 36px #0004;overflow:auto;overscroll-behavior:contain;user-select:text;-webkit-user-select:text}
-.panel[hidden]{display:none}header{padding:10px 12px;font-weight:600}.entry{padding:11px 12px;border-top:1px solid var(--quote-border)}
-.entry-head{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--quote-muted)}.entry-head>span{min-width:0;overflow-wrap:anywhere}.copy{flex-shrink:0;white-space:nowrap;border:0;border-radius:5px;background:transparent;padding:3px 6px}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0 0;user-select:text;-webkit-user-select:text}
+:host{font:12.5px/1.45 var(--quote-font,system-ui,sans-serif);color:var(--quote-fg)}*{box-sizing:border-box}
+button{font:inherit;color:inherit;cursor:pointer}
+.chip{display:inline-flex;align-items:center;gap:12px;max-width:min(280px,100%);padding:8px 12px;border:1px solid var(--quote-border);border-radius:14px;background:var(--quote-card-bg,var(--quote-chip));color:var(--quote-fg);text-align:left;transition:background-color 120ms ease}
+.chip:hover{background:var(--quote-card-hover,var(--quote-hover))}
+button:focus-visible{outline:2px solid var(--quote-muted);outline-offset:2px}
+.chip-main{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.chip-head{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:500;line-height:1.35;color:var(--quote-fg)}
+.chip-head svg{flex-shrink:0;color:var(--quote-muted)}
+.chip-comment{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip-quote{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.35;color:var(--quote-muted)}
+.chip-more{flex-shrink:0;font-size:12.5px;font-weight:500;color:var(--quote-muted)}
+.panel{position:fixed;z-index:2147483025;border:1px solid var(--quote-border);border-radius:16px;background:var(--quote-surface,var(--quote-bg));box-shadow:var(--quote-shadow,0 12px 32px #0003);overflow:auto;overscroll-behavior:contain;user-select:text;-webkit-user-select:text}
+.panel[hidden]{display:none}
+.entry{display:flex;align-items:flex-start;gap:10px;padding:12px 14px}
+.entry+.entry{border-top:1px solid var(--quote-border)}
+.entry-num{flex:0 0 auto;min-width:22px;color:var(--quote-muted);font-size:13px;line-height:1.5}
+.entry-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.field{display:flex;flex-direction:column;gap:3px;min-width:0}
+.field-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.field-label{font-size:12px;color:var(--quote-muted)}
+.copy{flex-shrink:0;white-space:nowrap;border:0;border-radius:5px;background:transparent;padding:2px 6px;font-size:11.5px;color:var(--quote-muted);opacity:.72}
+.copy:hover{background:var(--quote-hover);opacity:1;color:var(--quote-fg)}
+.quote-text,.comment-text{font:inherit;font-size:13px;line-height:1.5;color:var(--quote-fg);white-space:pre-wrap;overflow-wrap:anywhere;margin:0;user-select:text;-webkit-user-select:text}
 `;
 
-export function installSentQuotes(options: { owner: InstallationOwner; discover?: (signal: AbortSignal) => Promise<SentNative> }): () => void {
+export function isTimelineRefreshRelevant(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const record = payload as Record<string, unknown>;
+  const inner = (record.event && typeof record.event === "object" ? record.event : record) as Record<string, unknown>;
+  const eventType = typeof inner.type === "string" ? inner.type : null;
+  if (!eventType) return false;
+  if (eventType === "timeline") {
+    const item = inner.item && typeof inner.item === "object" ? (inner.item as Record<string, unknown>) : null;
+    return item?.type === "user_message";
+  }
+  return eventType === "turn_completed" || eventType === "replacement" || eventType === "subscription_restored";
+}
+
+export function installSentQuotes(options: { owner: InstallationOwner; paseo?: PluginClientContext["paseo"]; discover?: (signal: AbortSignal) => Promise<SentNative> }): () => void {
   if (typeof document === "undefined" || typeof window === "undefined") return () => {};
   const doc = document, view = window;
   const lifetime = new AbortController();
   const decorations = new Map<HTMLElement, Decoration>();
+  const timelineDecorations = new Map<HTMLElement, TimelineDecoration>();
+  const agentFeeds = new Map<string, AgentTimelineFeed>();
   const relinquished = new WeakSet<HTMLElement>();
   const isElement = (value: unknown): value is HTMLElement => value instanceof view.HTMLElement;
   let capability: SentNative | undefined;
+  let discoveryFailed = false;
   let disposed = false;
   let scheduled = false;
 
@@ -142,6 +198,67 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
       return value.success ? [{ index, ...value.data.externalResource, text: value.data.text }] : [];
     });
     if (!quotes.length || new Set(quotes.map((quote) => quote.id)).size !== quotes.length) return;
+    if (capability.kind === "compact") {
+      const compactHosts: HTMLElement[] = [];
+      const compactStack: { node: unknown; inCompact: boolean }[] = [{ node: owner.child, inCompact: false }];
+      const descendants = new Set<unknown>();
+      while (compactStack.length) {
+        const entry = compactStack.pop()!;
+        if (entry.node === null) continue;
+        if (!isFiber(entry.node) || descendants.has(entry.node)) return;
+        const node = entry.node;
+        descendants.add(node);
+        if (node.sibling !== null) compactStack.push({ ...entry, node: node.sibling });
+        if (node.tag === 4) continue;
+        if ((node.tag === 22 || node.tag === 23) && node.memoizedState !== null) continue;
+        const inCompact = entry.inCompact || node.elementType === capability.compact;
+        if (inCompact && isElement(node.stateNode)) {
+          compactHosts.push(node.stateNode);
+          continue;
+        }
+        if (node.child !== null) compactStack.push({ node: node.child, inCompact });
+      }
+      if (!compactHosts.length || compactHosts.some((host) => !native.contains(host) || relinquished.has(host))) return;
+      const quoteOnlyAttachments = props.images.length === 0 && quotes.length === props.attachments.length;
+      const hideTargets = quoteOnlyAttachments
+        ? compactHosts.map((host) => {
+            const parent = host.parentElement;
+            if (
+              parent &&
+              parent !== native &&
+              native.contains(parent) &&
+              parent.children.length === 1 &&
+              !parent.querySelector('[data-message-text],img,video,audio,canvas') &&
+              !relinquished.has(parent)
+            ) {
+              return parent;
+            }
+            return host;
+          })
+        : [];
+      const rootOnly = !props.message.trim() && quoteOnlyAttachments &&
+        !native.querySelector('a[href],img,video,audio,canvas,[data-message-text],[data-testid="user-message-trailing-row"]');
+      const labelText = native.querySelector<HTMLElement>("[data-message-text]") ?? compactHosts[0]!;
+      if (root.current !== current) return;
+      return {
+        serverId: props.serverId,
+        agentId: props.agentId,
+        row,
+        localId,
+        identity,
+        pending: props.isPending,
+        native,
+        slot,
+        root,
+        current,
+        labelText,
+        quotes: quotes.map(({ id, title, text }) => ({ id, title, text })),
+        frames: hideTargets,
+        rootOnly,
+        content: JSON.stringify([props.serverId, props.agentId, props.message, props.images, props.attachments, rootOnly]),
+      };
+    }
+
     type Label = { title: string; subtitle: string; titleHosts: HTMLElement[] };
     type Frame = { hosts: HTMLElement[]; labels: Label[] };
     const frames: Frame[] = [];
@@ -204,6 +321,7 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
     return entry.element.getAttribute(HIDDEN) === entry.token && entry.element.style.getPropertyValue("display") === "none" && entry.element.style.getPropertyPriority("display") === "important";
   }
   function remove(decoration: Decoration) {
+    view.clearTimeout(decoration.closeTimer);
     decoration.element.remove(); decoration.popup.remove();
     for (const entry of decoration.overrides) {
       if (ownsOverride(entry)) {
@@ -220,12 +338,15 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
     const left = Math.max(8, paneRect?.left ?? 0), right = Math.min(view.innerWidth - 8, paneRect?.right ?? view.innerWidth);
     const top = Math.max(8, paneRect?.top ?? 0), bottom = Math.min(view.innerHeight - 8, paneRect?.bottom ?? view.innerHeight);
     const rect = decoration.button.getBoundingClientRect(), panel = decoration.panel;
-    const width = Math.max(0, Math.min(360, right - left));
+    const width = Math.max(0, Math.min(380, right - left));
     panel.style.width = `${width}px`;
     panel.style.maxHeight = `${Math.max(0, Math.min(480, bottom - top))}px`;
     const height = panel.getBoundingClientRect().height;
+    const above = rect.top - height - 8;
+    const below = rect.bottom + 8;
+    const preferredTop = above >= top ? above : below;
     panel.style.left = `${Math.max(left, Math.min(rect.right - width, right - width))}px`;
-    panel.style.top = `${Math.max(top, Math.min(rect.bottom + 6, bottom - height))}px`;
+    panel.style.top = `${Math.max(top, Math.min(preferredTop, bottom - height))}px`;
   }
   function create(row: SentRow): Decoration {
     const element = doc.createElement("div");
@@ -234,38 +355,100 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
     element.setAttribute("contenteditable", "true"); element.setAttribute("aria-readonly", "true");
     Object.assign(element.style, { display: "flex", justifyContent: "flex-end", alignSelf: "flex-end", maxWidth: "100%", marginBottom: "6px", order: "0" });
     const shadow = element.attachShadow({ mode: "open" });
-    shadow.innerHTML = `<style>${CSS}</style><button class="chip" type="button" aria-expanded="false">${ANNOTATION_ICON}<span></span></button>`;
+    shadow.innerHTML = `<style>${CSS}</style><button class="chip" type="button" aria-expanded="false"><span class="chip-main"><span class="chip-head">${ANNOTATION_ICON}<span class="chip-comment"></span></span><span class="chip-quote"></span></span><span class="chip-more" hidden></span></button>`;
     const button = shadow.querySelector<HTMLButtonElement>(".chip")!;
+    const first = row.quotes[0]!;
+    const firstParsed = splitSentAnnotation(first.text);
+    const commentEl = shadow.querySelector<HTMLSpanElement>(".chip-comment")!;
+    const quoteEl = shadow.querySelector<HTMLSpanElement>(".chip-quote")!;
+    const moreEl = shadow.querySelector<HTMLSpanElement>(".chip-more")!;
+    commentEl.textContent = firstParsed.comment ? summarizeInlineText(firstParsed.comment, 32) : (first.title || "引用注释");
+    quoteEl.textContent = `“${summarizeInlineText(firstParsed.quote || first.title, 28)}”`;
+    if (row.quotes.length > 1) {
+      moreEl.hidden = false;
+      moreEl.textContent = `+${row.quotes.length - 1}`;
+    }
+    button.setAttribute("aria-label", `${row.quotes.length} 条注释`);
+
     const popup = doc.createElement("div"); popup.setAttribute(OWNED, "popup");
     popup.setAttribute("contenteditable", "true"); popup.setAttribute("aria-readonly", "true");
-    Object.assign(popup.style, { position: "fixed", top: "0", left: "0", width: "0", height: "0", zIndex: "2147482999" });
+    Object.assign(popup.style, { position: "fixed", top: "0", left: "0", width: "0", height: "0", zIndex: "2147483025" });
     const popupShadow = popup.attachShadow({ mode: "open" });
-    popupShadow.innerHTML = `<style>${CSS}</style><div class="panel" contenteditable="false" role="region" aria-label="已发送的注释" hidden><header>注释</header></div>`;
+    popupShadow.innerHTML = `<style>${CSS}</style><div class="panel" contenteditable="false" role="region" aria-label="已发送的注释" hidden></div>`;
     const panel = popupShadow.querySelector<HTMLDivElement>(".panel")!; panel.tabIndex = -1;
     panel.setAttribute("aria-label", row.pending ? "注释" : "已发送的注释");
-    button.querySelector("span")!.textContent = `${row.quotes.length} 条注释`;
+
     for (const [index, quote] of row.quotes.entries()) {
+      const parsed = splitSentAnnotation(quote.text);
       const entry = doc.createElement("section"); entry.className = "entry";
-      const head = doc.createElement("div"); head.className = "entry-head";
-      const title = doc.createElement("span"); title.textContent = `${index + 1}. ${quote.title}`;
+      const num = doc.createElement("div"); num.className = "entry-num"; num.textContent = `${index + 1}。`;
+      const body = doc.createElement("div"); body.className = "entry-body";
+
+      const quoteField = doc.createElement("div"); quoteField.className = "field";
+      const quoteHead = doc.createElement("div"); quoteHead.className = "field-head";
+      const quoteLabel = doc.createElement("span"); quoteLabel.className = "field-label"; quoteLabel.textContent = "所选文本：";
       const copy = doc.createElement("button"); copy.className = "copy"; copy.type = "button"; copy.textContent = "复制全文";
       copy.addEventListener("click", () => {
         if (!valid(decoration)) return;
         if (!view.navigator.clipboard) { copy.textContent = "请选择全文复制"; return; }
         void view.navigator.clipboard.writeText(quote.text).then(() => { if (!disposed && element.isConnected) copy.textContent = "已复制"; }).catch(() => { if (element.isConnected) copy.textContent = "复制失败"; });
       });
-      const text = doc.createElement("pre"); text.textContent = quote.text;
-      head.append(title, copy); entry.append(head, text); panel.append(entry);
+      const quoteText = doc.createElement("pre"); quoteText.className = "quote-text"; quoteText.textContent = parsed.quote || quote.text;
+      quoteHead.append(quoteLabel, copy);
+      quoteField.append(quoteHead, quoteText);
+      body.append(quoteField);
+
+      if (parsed.comment) {
+        const commentField = doc.createElement("div"); commentField.className = "field";
+        const commentLabel = doc.createElement("span"); commentLabel.className = "field-label"; commentLabel.textContent = "用户评论：";
+        const commentText = doc.createElement("div"); commentText.className = "comment-text"; commentText.textContent = parsed.comment;
+        commentField.append(commentLabel, commentText);
+        body.append(commentField);
+      }
+
+      entry.append(num, body);
+      panel.append(entry);
     }
-    const decoration: Decoration = { row, element, popup, button, panel, expanded: false, overrides: [], close() {
-      decoration.expanded = false; panel.hidden = true; button.setAttribute("aria-expanded", "false");
+    const decoration: Decoration = { row, element, popup, button, panel, expanded: false, mode: "closed", closeTimer: 0, overrides: [], close() {
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = 0;
+      decoration.expanded = false;
+      decoration.mode = "closed";
+      panel.hidden = true;
+      button.setAttribute("aria-expanded", "false");
     } };
-    const toggle = (keyboard = false) => {
+    const open = (mode: "hover" | "pinned", keyboard = false) => {
       if (!valid(decoration)) { schedule(); return; }
-      decoration.expanded = !decoration.expanded;
-      panel.hidden = !decoration.expanded; button.setAttribute("aria-expanded", String(decoration.expanded)); place(decoration);
-      if (keyboard && decoration.expanded) panel.focus({ preventScroll: true });
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = 0;
+      if (decoration.mode === "pinned" && mode === "hover") return;
+      decoration.expanded = true;
+      decoration.mode = mode;
+      panel.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      place(decoration);
+      if (keyboard) panel.focus({ preventScroll: true });
     };
+    const scheduleHoverClose = () => {
+      if (decoration.mode !== "hover") return;
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = view.setTimeout(() => {
+        if (decoration.mode !== "hover") return;
+        if (button.matches(":hover") || panel.matches(":hover")) return;
+        decoration.close();
+      }, 140);
+    };
+    const toggle = (keyboard = false) => {
+      if (decoration.mode === "pinned") decoration.close();
+      else open("pinned", keyboard);
+    };
+    button.addEventListener("pointerenter", () => open("hover"));
+    button.addEventListener("pointerleave", scheduleHoverClose);
+    panel.addEventListener("pointerenter", () => {
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = 0;
+    });
+    panel.addEventListener("pointerleave", scheduleHoverClose);
     button.addEventListener("click", () => toggle());
     const onKey = (event: KeyboardEvent) => {
       if (event.isComposing) return;
@@ -282,43 +465,347 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
     const latest = readRow(decoration.row.native);
     return !!latest && latest.root.current === latest.current && sameRow(decoration.row, latest);
   }
+  function placeTimeline(decoration: TimelineDecoration) {
+    if (!decoration.expanded) return;
+    const pane = decoration.anchor.closest<HTMLElement>('[data-testid^="workspace-pane-"]');
+    const paneRect = pane?.getBoundingClientRect();
+    const left = Math.max(8, paneRect?.left ?? 0), right = Math.min(view.innerWidth - 8, paneRect?.right ?? view.innerWidth);
+    const top = Math.max(8, paneRect?.top ?? 0), bottom = Math.min(view.innerHeight - 8, paneRect?.bottom ?? view.innerHeight);
+    const rect = decoration.button.getBoundingClientRect(), panel = decoration.panel;
+    const width = Math.max(0, Math.min(380, right - left));
+    panel.style.width = `${width}px`;
+    panel.style.maxHeight = `${Math.max(0, Math.min(480, bottom - top))}px`;
+    const height = panel.getBoundingClientRect().height;
+    const above = rect.top - height - 8;
+    const below = rect.bottom + 8;
+    const preferredTop = above >= top ? above : below;
+    panel.style.left = `${Math.max(left, Math.min(rect.right - width, right - width))}px`;
+    panel.style.top = `${Math.max(top, Math.min(preferredTop, bottom - height))}px`;
+  }
+  function removeTimeline(decoration: TimelineDecoration) {
+    view.clearTimeout(decoration.closeTimer);
+    decoration.element.remove();
+    decoration.popup.remove();
+  }
+  function createTimelineDecoration(host: HTMLElement, anchor: HTMLElement, quotes: readonly Quote[], signature: string): TimelineDecoration {
+    const element = doc.createElement("div");
+    element.setAttribute(OWNED, "capsule");
+    element.setAttribute("contenteditable", "true");
+    element.setAttribute("aria-readonly", "true");
+    Object.assign(element.style, { display: "flex", justifyContent: "flex-end", alignSelf: "flex-end", width: "100%", maxWidth: "100%", marginBottom: "6px", order: "0" });
+    const shadow = element.attachShadow({ mode: "open" });
+    shadow.innerHTML = `<style>${CSS}</style><button class="chip" type="button" aria-expanded="false"><span class="chip-main"><span class="chip-head">${ANNOTATION_ICON}<span class="chip-comment"></span></span><span class="chip-quote"></span></span><span class="chip-more" hidden></span></button>`;
+    const button = shadow.querySelector<HTMLButtonElement>(".chip")!;
+    const first = quotes[0]!;
+    const firstParsed = splitSentAnnotation(first.text);
+    shadow.querySelector<HTMLSpanElement>(".chip-comment")!.textContent = firstParsed.comment ? summarizeInlineText(firstParsed.comment, 32) : (first.title || "引用注释");
+    shadow.querySelector<HTMLSpanElement>(".chip-quote")!.textContent = `“${summarizeInlineText(firstParsed.quote || first.title, 28)}”`;
+    const moreEl = shadow.querySelector<HTMLSpanElement>(".chip-more")!;
+    if (quotes.length > 1) {
+      moreEl.hidden = false;
+      moreEl.textContent = `+${quotes.length - 1}`;
+    }
+    button.setAttribute("aria-label", `${quotes.length} 条注释`);
+
+    const popup = doc.createElement("div");
+    popup.setAttribute(OWNED, "popup");
+    popup.setAttribute("contenteditable", "true");
+    popup.setAttribute("aria-readonly", "true");
+    Object.assign(popup.style, { position: "fixed", top: "0", left: "0", width: "0", height: "0", zIndex: "2147483025" });
+    const popupShadow = popup.attachShadow({ mode: "open" });
+    popupShadow.innerHTML = `<style>${CSS}</style><div class="panel" contenteditable="false" role="region" aria-label="已发送的注释" hidden></div>`;
+    const panel = popupShadow.querySelector<HTMLDivElement>(".panel")!;
+    panel.tabIndex = -1;
+
+    for (const [index, quote] of quotes.entries()) {
+      const parsed = splitSentAnnotation(quote.text);
+      const entry = doc.createElement("section"); entry.className = "entry";
+      const num = doc.createElement("div"); num.className = "entry-num"; num.textContent = `${index + 1}。`;
+      const body = doc.createElement("div"); body.className = "entry-body";
+
+      const quoteField = doc.createElement("div"); quoteField.className = "field";
+      const quoteHead = doc.createElement("div"); quoteHead.className = "field-head";
+      const quoteLabel = doc.createElement("span"); quoteLabel.className = "field-label"; quoteLabel.textContent = "所选文本：";
+      const copy = doc.createElement("button"); copy.className = "copy"; copy.type = "button"; copy.textContent = "复制全文";
+      copy.addEventListener("click", () => {
+        if (!view.navigator.clipboard) { copy.textContent = "请选择全文复制"; return; }
+        void view.navigator.clipboard.writeText(quote.text).then(() => { if (!disposed && element.isConnected) copy.textContent = "已复制"; }).catch(() => { if (element.isConnected) copy.textContent = "复制失败"; });
+      });
+      const quoteText = doc.createElement("pre"); quoteText.className = "quote-text"; quoteText.textContent = parsed.quote || quote.text;
+      quoteHead.append(quoteLabel, copy);
+      quoteField.append(quoteHead, quoteText);
+      body.append(quoteField);
+
+      if (parsed.comment) {
+        const commentField = doc.createElement("div"); commentField.className = "field";
+        const commentLabel = doc.createElement("span"); commentLabel.className = "field-label"; commentLabel.textContent = "用户评论：";
+        const commentText = doc.createElement("div"); commentText.className = "comment-text"; commentText.textContent = parsed.comment;
+        commentField.append(commentLabel, commentText);
+        body.append(commentField);
+      }
+
+      entry.append(num, body);
+      panel.append(entry);
+    }
+
+    const decoration: TimelineDecoration = {
+      host,
+      anchor,
+      element,
+      popup,
+      button,
+      panel,
+      expanded: false,
+      mode: "closed",
+      closeTimer: 0,
+      signature,
+      close() {
+        view.clearTimeout(decoration.closeTimer);
+        decoration.closeTimer = 0;
+        decoration.expanded = false;
+        decoration.mode = "closed";
+        panel.hidden = true;
+        button.setAttribute("aria-expanded", "false");
+      },
+    };
+    const open = (mode: "hover" | "pinned", keyboard = false) => {
+      if (!decoration.anchor.isConnected) { schedule(); return; }
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = 0;
+      if (decoration.mode === "pinned" && mode === "hover") return;
+      decoration.expanded = true;
+      decoration.mode = mode;
+      panel.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      placeTimeline(decoration);
+      if (keyboard) panel.focus({ preventScroll: true });
+    };
+    const scheduleHoverClose = () => {
+      if (decoration.mode !== "hover") return;
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = view.setTimeout(() => {
+        if (decoration.mode !== "hover") return;
+        if (button.matches(":hover") || panel.matches(":hover")) return;
+        decoration.close();
+      }, 140);
+    };
+    const toggle = (keyboard = false) => {
+      if (decoration.mode === "pinned") decoration.close();
+      else open("pinned", keyboard);
+    };
+    button.addEventListener("pointerenter", () => open("hover"));
+    button.addEventListener("pointerleave", scheduleHoverClose);
+    panel.addEventListener("pointerenter", () => {
+      view.clearTimeout(decoration.closeTimer);
+      decoration.closeTimer = 0;
+    });
+    panel.addEventListener("pointerleave", scheduleHoverClose);
+    button.addEventListener("click", () => toggle());
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if (event.key === "Escape" && decoration.expanded) { event.preventDefault(); event.stopPropagation(); decoration.close(); button.focus(); }
+      else if (event.composedPath()[0] === button && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); event.stopPropagation(); toggle(true); }
+    };
+    for (const target of [element, popup]) {
+      target.addEventListener("beforeinput", (event) => { event.preventDefault(); event.stopPropagation(); }, true);
+      target.addEventListener("keydown", onKey, true);
+    }
+    return decoration;
+  }
+  function ensureAgentFeed(agentId: string): AgentTimelineFeed | null {
+    const paseo = options.paseo;
+    if (!paseo) return null;
+    const existing = agentFeeds.get(agentId);
+    if (existing) return existing;
+    const handle = paseo.agents.ref(agentId);
+    let stopped = false;
+    const feed: AgentTimelineFeed = { quotesById: new Map(), stop: () => {}, timer: null, inFlight: false, dirty: false, seq: 0 };
+    const load = () => {
+      feed.timer = null;
+      if (stopped || disposed) return;
+      if (feed.inFlight) {
+        feed.dirty = true;
+        return;
+      }
+      feed.inFlight = true;
+      feed.dirty = false;
+      const mySeq = ++feed.seq;
+      void handle.timeline.refetch({ direction: "tail", limit: 200, projection: "projected" }).then((page) => {
+        if (stopped || disposed || mySeq !== feed.seq) return;
+        const next = new Map<string, readonly Quote[]>();
+        for (const entry of page.entries) {
+          const item = entry.item as Record<string, unknown>;
+          if (item.type !== "user_message" || !Array.isArray(item.attachments)) continue;
+          const quotes = item.attachments.flatMap((attachment) => {
+            const parsed = quoteSchema.safeParse(attachment);
+            return parsed.success ? [{ id: parsed.data.externalResource.id, title: parsed.data.externalResource.title, text: parsed.data.text }] : [];
+          });
+          if (!quotes.length) continue;
+          if (typeof item.messageId === "string" && item.messageId) next.set(item.messageId, quotes);
+          if (typeof item.clientMessageId === "string" && item.clientMessageId) next.set(item.clientMessageId, quotes);
+        }
+        feed.quotesById = next;
+        schedule();
+      }).catch(() => {}).finally(() => {
+        feed.inFlight = false;
+        if (!stopped && !disposed && feed.dirty && feed.timer === null) {
+          feed.dirty = false;
+          feed.timer = view.setTimeout(load, 1_200);
+        }
+      });
+    };
+    load();
+    const unsubscribe = handle.timeline.subscribe((event?: unknown) => {
+      if (stopped || disposed || !isTimelineRefreshRelevant(event)) return;
+      if (feed.inFlight) {
+        feed.dirty = true;
+        return;
+      }
+      if (feed.timer === null) feed.timer = view.setTimeout(load, 1_200);
+    });
+    feed.stop = () => {
+      stopped = true;
+      feed.dirty = false;
+      if (feed.timer !== null) view.clearTimeout(feed.timer);
+      feed.timer = null;
+      unsubscribe();
+    };
+    agentFeeds.set(agentId, feed);
+    return feed;
+  }
+  function needsTimelineFallback(scroll: HTMLElement): boolean {
+    if (discoveryFailed) return true;
+    if (!capability) return false;
+    if (scroll.querySelector(NATIVE)) return false;
+    const rows = scroll.querySelectorAll<HTMLElement>("[data-history-row-id]");
+    for (const row of rows) {
+      if (row.getClientRects().length === 0) continue;
+      if (row.querySelector('[data-testid="assistant-message"],[data-testid^="tool-"],[data-testid="reasoning-block"]')) continue;
+      return true;
+    }
+    return false;
+  }
+  function reconcileTimelineFallback() {
+    if (!options.paseo) return;
+    const routeHost = currentHostId(view.location.href);
+    if (routeHost && routeHost !== options.owner.hostId) {
+      for (const [host, decoration] of timelineDecorations) { removeTimeline(decoration); timelineDecorations.delete(host); }
+      for (const [agentId, feed] of agentFeeds) { feed.stop(); agentFeeds.delete(agentId); }
+      return;
+    }
+    const activeAgents = new Set<string>();
+    const activeHosts = new Set<HTMLElement>();
+    for (const scroll of doc.querySelectorAll<HTMLElement>('[data-testid="agent-chat-scroll"]')) {
+      if (scroll.getClientRects().length === 0) continue;
+      if (!needsTimelineFallback(scroll)) continue;
+      const pane = scroll.closest<HTMLElement>('[data-testid^="workspace-pane-"]');
+      if (!pane) continue;
+      const tabs = Array.from(pane.querySelectorAll<HTMLElement>('[data-testid^="workspace-tab-agent_"][aria-selected="true"]'))
+        .filter((node) => node.getClientRects().length > 0);
+      if (tabs.length !== 1) continue;
+      const agentId = tabs[0]!.getAttribute("data-testid")?.slice("workspace-tab-agent_".length);
+      if (!agentId) continue;
+      activeAgents.add(agentId);
+      const feed = ensureAgentFeed(agentId);
+      if (!feed || feed.quotesById.size === 0) continue;
+
+      const handledIds = new Set<string>();
+      for (const dec of decorations.values()) {
+        if (!scroll.contains(dec.row.row)) continue;
+        if (dec.row.identity.kind === "canonical") handledIds.add(dec.row.identity.messageId);
+        handledIds.add(dec.row.localId);
+        const histId = dec.row.row.getAttribute("data-history-row-id");
+        if (histId) handledIds.add(histId);
+      }
+
+      const candidates = Array.from(scroll.querySelectorAll<HTMLElement>("[data-history-row-id],[data-message-id]"));
+      for (const candidate of candidates) {
+        if (candidate.getClientRects().length === 0) continue;
+        const rowId = candidate.getAttribute("data-history-row-id") || candidate.getAttribute("data-message-id");
+        if (!rowId || handledIds.has(rowId)) continue;
+        const quotes = feed.quotesById.get(rowId);
+        if (!quotes?.length) continue;
+        // Skip rows already handled by native UserMessage path or nested inside another matching host.
+        const nativeInRow = candidate.querySelector<HTMLElement>(NATIVE);
+        if (nativeInRow && decorations.has(nativeInRow)) { handledIds.add(rowId); continue; }
+        if (candidate.querySelector(`[data-history-row-id="${CSS_ESCAPE(rowId)}"]`)) continue;
+        const parent = candidate.parentElement;
+        if (!parent) continue;
+        handledIds.add(rowId);
+
+        const signature = JSON.stringify([rowId, quotes]);
+        const existing = timelineDecorations.get(candidate);
+        if (existing && (existing.signature !== signature || existing.element.parentElement !== parent || existing.element.nextSibling !== candidate)) {
+          removeTimeline(existing);
+          timelineDecorations.delete(candidate);
+        }
+        let currentDec = timelineDecorations.get(candidate);
+        const paletteAnchor = candidate.querySelector<HTMLElement>("[data-message-text],span,p") ?? candidate;
+        if (!currentDec) {
+          currentDec = createTimelineDecoration(candidate, candidate, quotes, signature);
+          annotationPalette(currentDec.element, paletteAnchor, scroll);
+          annotationPalette(currentDec.popup, paletteAnchor, scroll);
+          parent.insertBefore(currentDec.element, candidate);
+          doc.body.append(currentDec.popup);
+          timelineDecorations.set(candidate, currentDec);
+        } else {
+          annotationPalette(currentDec.element, paletteAnchor, scroll);
+          annotationPalette(currentDec.popup, paletteAnchor, scroll);
+        }
+        placeTimeline(currentDec);
+        activeHosts.add(candidate);
+      }
+    }
+    for (const [host, decoration] of timelineDecorations) {
+      if (!activeHosts.has(host)) { removeTimeline(decoration); timelineDecorations.delete(host); }
+    }
+    for (const [agentId, feed] of agentFeeds) {
+      if (!activeAgents.has(agentId)) { feed.stop(); agentFeeds.delete(agentId); }
+    }
+  }
+  function CSS_ESCAPE(value: string): string {
+    return value.replace(/["\\]/g, "\\$&");
+  }
   function reconcile() {
     scheduled = false;
-    if (disposed || !capability) return;
-    const active = new Set<HTMLElement>();
-    const commits = new Map<Root, Committed | undefined>();
-    for (const native of doc.querySelectorAll<HTMLElement>(NATIVE)) {
-      const previous = decorations.get(native);
-      for (const entry of previous?.overrides ?? []) if (!ownsOverride(entry)) relinquished.add(entry.element);
-      const row = readRow(native, commits);
-      let decoration = decorations.get(native);
-      if (!row) continue;
-      if (decoration && (!sameRow(decoration.row, row) || decoration.element.parentElement !== row.slot || decoration.element.nextSibling !== native ||
-          decoration.overrides.some((entry) => !ownsOverride(entry)))) {
-        remove(decoration); decorations.delete(native); decoration = undefined;
-      }
-      if (!decoration) {
-        const latest = readRow(native, commits);
-        if (!latest || !sameRow(row, latest) || latest.root.current !== latest.current) continue;
-        decoration = create(latest);
-        annotationPalette(decoration.element, row.labelText, row.slot); annotationPalette(decoration.popup, row.labelText, row.slot);
-        const confirmed = readRow(native, commits);
-        if (!confirmed || !sameRow(latest, confirmed) || confirmed.root.current !== confirmed.current) continue;
-        decoration.overrides = [...(row.rootOnly ? [native] : []), ...row.frames].map((element) => ({ element, value: element.style.getPropertyValue("display"), priority: element.style.getPropertyPriority("display"), token: crypto.randomUUID() }));
-        decorations.set(native, decoration);
-        row.slot.insertBefore(decoration.element, native); doc.body.append(decoration.popup);
-        for (const override of decoration.overrides) {
-          override.element.setAttribute(HIDDEN, override.token); override.element.style.setProperty("display", "none", "important");
+    if (disposed) return;
+    if (capability) {
+      const active = new Set<HTMLElement>();
+      const commits = new Map<Root, Committed | undefined>();
+      for (const native of doc.querySelectorAll<HTMLElement>(NATIVE)) {
+        const previous = decorations.get(native);
+        for (const entry of previous?.overrides ?? []) if (!ownsOverride(entry)) relinquished.add(entry.element);
+        const row = readRow(native, commits);
+        let decoration = decorations.get(native);
+        if (!row) continue;
+        if (decoration && (!sameRow(decoration.row, row) || decoration.element.parentElement !== row.slot || decoration.element.nextSibling !== native ||
+            decoration.overrides.some((entry) => !ownsOverride(entry)))) {
+          remove(decoration); decorations.delete(native); decoration = undefined;
         }
-      } else {
-        decoration.row = row;
-        decoration.element.setAttribute("aria-busy", String(row.pending));
-        decoration.panel.setAttribute("aria-label", row.pending ? "注释" : "已发送的注释");
-        annotationPalette(decoration.element, row.labelText, row.slot); annotationPalette(decoration.popup, row.labelText, row.slot);
+        if (!decoration) {
+          const latest = readRow(native, commits);
+          if (!latest || !sameRow(row, latest) || latest.root.current !== latest.current) continue;
+          decoration = create(latest);
+          annotationPalette(decoration.element, row.labelText, row.slot); annotationPalette(decoration.popup, row.labelText, row.slot);
+          const confirmed = readRow(native, commits);
+          if (!confirmed || !sameRow(latest, confirmed) || confirmed.root.current !== confirmed.current) continue;
+          decoration.overrides = [...(row.rootOnly ? [native] : []), ...row.frames].map((element) => ({ element, value: element.style.getPropertyValue("display"), priority: element.style.getPropertyPriority("display"), token: crypto.randomUUID() }));
+          decorations.set(native, decoration);
+          row.slot.insertBefore(decoration.element, native); doc.body.append(decoration.popup);
+          for (const override of decoration.overrides) {
+            override.element.setAttribute(HIDDEN, override.token); override.element.style.setProperty("display", "none", "important");
+          }
+        } else {
+          decoration.row = row;
+          decoration.element.setAttribute("aria-busy", String(row.pending));
+          decoration.panel.setAttribute("aria-label", row.pending ? "注释" : "已发送的注释");
+          annotationPalette(decoration.element, row.labelText, row.slot); annotationPalette(decoration.popup, row.labelText, row.slot);
+        }
+        place(decoration); active.add(native);
       }
-      place(decoration); active.add(native);
+      for (const [native, decoration] of decorations) if (!active.has(native)) { remove(decoration); decorations.delete(native); }
     }
-    for (const [native, decoration] of decorations) if (!active.has(native)) { remove(decoration); decorations.delete(native); }
+    reconcileTimelineFallback();
   }
   function schedule() {
     if (disposed || scheduled) return;
@@ -330,15 +817,29 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
   });
   observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true,
     attributeFilter: ["class", "style", "hidden", "aria-hidden", "aria-busy", "data-message-id", "data-history-row-id", "data-testid", HIDDEN] });
-  const onOutside = (event: Event) => { for (const decoration of decorations.values()) if (!event.composedPath().includes(decoration.element) && !event.composedPath().includes(decoration.popup)) decoration.close(); };
-  const onViewport = () => { for (const decoration of decorations.values()) place(decoration); };
+  const onOutside = (event: Event) => {
+    for (const decoration of decorations.values()) if (!event.composedPath().includes(decoration.element) && !event.composedPath().includes(decoration.popup)) decoration.close();
+    for (const decoration of timelineDecorations.values()) if (!event.composedPath().includes(decoration.element) && !event.composedPath().includes(decoration.popup)) decoration.close();
+  };
+  const onViewport = () => {
+    for (const decoration of decorations.values()) place(decoration);
+    for (const decoration of timelineDecorations.values()) placeTimeline(decoration);
+  };
   const onVisible = () => { if (doc.visibilityState === "visible") schedule(); };
   doc.addEventListener("pointerdown", onOutside, true);
   doc.addEventListener("visibilitychange", onVisible);
   view.addEventListener("resize", onViewport);
   view.addEventListener("scroll", onViewport, true);
   const timer = view.setInterval(onVisible, 1_000);
-  void (options.discover ?? discoverSentNative)(lifetime.signal).then((native) => { if (!disposed) { capability = native; schedule(); } }).catch(() => { if (!disposed) console.warn("引用插件无法确认原生消息组件，已保留原生附件。"); });
+  void (options.discover ?? discoverSentNative)(lifetime.signal)
+    .then((native) => { if (!disposed) { capability = native; schedule(); } })
+    .catch(() => {
+      if (!disposed) {
+        discoveryFailed = true;
+        console.warn("引用插件无法确认原生消息组件，已保留原生附件。");
+        if (options.paseo) schedule();
+      }
+    });
   return () => {
     if (disposed) return;
     disposed = true; lifetime.abort(); observer.disconnect(); view.clearInterval(timer);
@@ -346,5 +847,9 @@ export function installSentQuotes(options: { owner: InstallationOwner; discover?
     view.removeEventListener("resize", onViewport); view.removeEventListener("scroll", onViewport, true);
     for (const decoration of decorations.values()) remove(decoration);
     decorations.clear();
+    for (const decoration of timelineDecorations.values()) removeTimeline(decoration);
+    timelineDecorations.clear();
+    for (const feed of agentFeeds.values()) feed.stop();
+    agentFeeds.clear();
   };
 }

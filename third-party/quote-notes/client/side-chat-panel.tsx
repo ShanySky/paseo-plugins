@@ -1,6 +1,7 @@
 import { type PluginAgentPanelProps, useAgent, usePaseo } from "@getpaseo/plugin/client";
+import * as ui from "@getpaseo/plugin/client/ui";
 import { ScrollView, TextInput } from "@getpaseo/plugin/client/react-native";
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Component, createElement, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ComponentType, type ReactNode } from "react";
 import {
   Platform,
   Pressable,
@@ -11,6 +12,20 @@ import {
 } from "react-native";
 import { readTurns } from "./actions";
 import type { ChatTurn } from "./format";
+
+type HostAgentChatProps = {
+  agentId: string;
+};
+
+function getHostAgentChat(): ComponentType<HostAgentChatProps> | null {
+  if ("AgentChat" in ui) {
+    const candidate = (ui as typeof ui & { AgentChat?: unknown }).AgentChat;
+    if (typeof candidate === "function") {
+      return candidate as ComponentType<HostAgentChatProps>;
+    }
+  }
+  return null;
+}
 
 const MONO = Platform.select({
   web: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
@@ -58,7 +73,94 @@ function message(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+class AgentChatBoundary extends Component<
+  { fallback: ReactNode; children: ReactNode },
+  { failed: boolean }
+> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
 export function SideChatPanel({ theme, layout, agentId, navigation }: PluginAgentPanelProps) {
+  const HostAgentChat = getHostAgentChat();
+  const fallback = <FallbackSideChatPanel theme={theme} layout={layout} agentId={agentId} navigation={navigation} />;
+  if (HostAgentChat) {
+    return (
+      <AgentChatBoundary fallback={fallback}>
+        <NativeSideChatPanel
+          theme={theme}
+          layout={layout}
+          agentId={agentId}
+          navigation={navigation}
+          HostAgentChat={HostAgentChat}
+        />
+      </AgentChatBoundary>
+    );
+  }
+  return fallback;
+}
+
+function NativeSideChatPanel({
+  theme,
+  layout,
+  agentId,
+  navigation,
+  HostAgentChat,
+}: Pick<PluginAgentPanelProps, "theme" | "layout" | "agentId" | "navigation"> & {
+  HostAgentChat: ComponentType<HostAgentChatProps>;
+}) {
+  const agent = useAgent(agentId, (snapshot) => ({
+    status: snapshot.status,
+    title: snapshot.title,
+  }));
+  const running = agent?.status === "running" || agent?.status === "initializing";
+  const pad = layout.compact ? 12 : 14;
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.surface0 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingHorizontal: pad,
+          paddingVertical: 10,
+          borderBottomWidth: 1,
+          borderBottomColor: theme.colors.border,
+        }}
+      >
+        <Text style={{ flex: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }} numberOfLines={1}>
+          {agent?.title ?? "侧边聊天"}
+        </Text>
+        {running ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>思考中…</Text> : null}
+        {navigation ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="在主标签页打开侧边聊天"
+            onPress={() => navigation.openAgent({ agentId })}
+            style={{ paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 }}
+          >
+            <Text style={{ color: theme.colors.accent, fontSize: 12, fontWeight: "500" }}>标签页打开</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      <View style={{ flex: 1, minHeight: 0 }}>
+        {createElement(HostAgentChat, { agentId })}
+      </View>
+    </View>
+  );
+}
+
+function FallbackSideChatPanel({
+  theme,
+  layout,
+  agentId,
+  navigation,
+}: Pick<PluginAgentPanelProps, "theme" | "layout" | "agentId" | "navigation">) {
   const paseo = usePaseo();
   const agent = useAgent(agentId, (snapshot) => ({
     status: snapshot.status,
@@ -224,17 +326,17 @@ export function SideChatPanel({ theme, layout, agentId, navigation }: PluginAgen
     <View style={styles.screen}>
       <View style={styles.header}>
         <Text style={styles.title} numberOfLines={1}>
-          {agent?.title ?? "Side chat"}
+          {agent?.title ?? "侧边聊天"}
         </Text>
-        {running ? <Text style={styles.status}>Thinking…</Text> : null}
+        {running ? <Text style={styles.status}>思考中…</Text> : null}
         {navigation ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Open the side chat as a tab"
+            accessibilityLabel="在主标签页打开侧边聊天"
             onPress={() => navigation.openAgent({ agentId })}
             style={styles.link}
           >
-            <Text style={styles.linkText}>Open as tab</Text>
+            <Text style={styles.linkText}>标签页打开</Text>
           </Pressable>
         ) : null}
       </View>
@@ -245,7 +347,10 @@ export function SideChatPanel({ theme, layout, agentId, navigation }: PluginAgen
         contentContainerStyle={styles.listContent}
         onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}
       >
-        {turns === null ? <Text style={styles.muted}>Loading…</Text> : null}
+        {turns === null ? <Text style={styles.muted}>加载中…</Text> : null}
+        {turns !== null && turns.length === 0 ? (
+          <Text style={styles.muted}>已载入当前主对话上下文，可以直接在下方提问。</Text>
+        ) : null}
         {turns?.map((turn, index) => (
           <View key={index} style={turn.role === "user" ? styles.userTurn : styles.assistantTurn}>
             {renderBlocks(turn.text)}
@@ -260,7 +365,7 @@ export function SideChatPanel({ theme, layout, agentId, navigation }: PluginAgen
           value={draft}
           onChangeText={setDraft}
           onKeyPress={onKeyPress}
-          placeholder="Ask a follow-up…"
+          placeholder="继续提问…"
           placeholderTextColor={theme.colors.foregroundMuted}
           multiline
           editable={!sending}
@@ -268,13 +373,13 @@ export function SideChatPanel({ theme, layout, agentId, navigation }: PluginAgen
         />
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Send to the side chat"
+          accessibilityLabel="发送到侧边聊天"
           accessibilityState={{ disabled: !canSend }}
           disabled={!canSend}
           onPress={() => void send()}
           style={[styles.send, !canSend && { opacity: 0.45 }]}
         >
-          <Text style={styles.sendText}>Send</Text>
+          <Text style={styles.sendText}>发送</Text>
         </Pressable>
       </View>
     </View>

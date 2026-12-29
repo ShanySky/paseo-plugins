@@ -152,6 +152,7 @@ interface DomSelection {
   readonly isCollapsed: boolean;
   readonly rangeCount: number;
   getRangeAt(index: number): DomRange;
+  removeAllRanges?(): void;
   toString(): string;
 }
 
@@ -377,13 +378,14 @@ function applyPalette(host: DomElement, anchor: DomElement): void {
 
 const STYLE = `
 :host{all:initial}*{box-sizing:border-box}
-.panel{font-family:var(--pq-font);font-size:13px;line-height:18px;color:var(--pq-fg);background:var(--pq-bg);color-scheme:var(--pq-scheme);border:1px solid var(--pq-border);border-radius:10px;box-shadow:var(--pq-shadow);user-select:none;-webkit-user-select:none}
-.bar{display:flex;align-items:center;gap:2px;padding:3px;max-width:calc(100vw - 16px)}
-.add-group{display:flex;align-items:center;min-width:0;border-radius:7px}
+.panel{font-family:var(--pq-font);font-size:13px;line-height:18px;color:var(--pq-fg);background:var(--pq-bg);color-scheme:var(--pq-scheme);border:1px solid var(--pq-border);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.09),0 1px 4px rgba(0,0,0,.05);user-select:none;-webkit-user-select:none}
+.bar{display:flex;align-items:center;gap:0;padding:3px;max-width:calc(100vw - 16px)}
+.add-group{display:flex;align-items:center;min-width:0;border-radius:8px}
 .add-group:hover{background:var(--pq-hover)}
-[data-action="quote"]{display:block;min-width:0;padding-right:5px;overflow:hidden;text-overflow:ellipsis}
+[data-action="quote"]{display:block;min-width:0;padding-right:8px;overflow:hidden;text-overflow:ellipsis}
 .add-group button:hover:not(:disabled){background:transparent}
-[data-action="side"]{flex-shrink:0;max-width:46vw;overflow:hidden;text-overflow:ellipsis;display:block}
+[data-action="side"]{flex-shrink:0;max-width:46vw;overflow:hidden;text-overflow:ellipsis;display:block;position:relative;margin-left:4px;padding-left:12px}
+[data-action="side"]::before{content:"";position:absolute;left:0;top:5px;bottom:5px;width:1px;background:var(--pq-border)}
 .receiver-switch{position:relative;display:flex;align-items:center;justify-content:center;flex:0 0 28px;width:28px;align-self:stretch;color:var(--pq-muted);border-radius:7px}
 .receiver-switch:has(select:focus-visible){outline:2px solid var(--pq-muted);outline-offset:-2px}
 button:focus-visible{outline:2px solid var(--pq-fg);outline-offset:1px}
@@ -441,12 +443,12 @@ export function installSelectionBar(client: PluginClientContext, preferences?: A
 
 function installOwnedSelectionBar(client: PluginClientContext, owner: InstallationOwner, preferences?: AnnotationPreferences, language?: SettingsLanguage): () => void {
  const quotes = installQuoteComposer({ owner, preferences });
- const removeSentQuotes = installSentQuotes({ owner });
+ const removeSentQuotes = installSentQuotes({ owner, paseo: client.paseo });
  const host = document.createElement("div");
  host.setAttribute("data-paseo-quote", "");
  host.setAttribute("contenteditable", "true");
  host.setAttribute("aria-readonly", "true");
- for (const [property, value] of [["position", "fixed"], ["top", "0"], ["left", "0"], ["z-index", "2147483000"], ["display", "none"], ["margin", "0"], ["padding", "0"]] as const) host.style.setProperty(property, value, "important");
+ for (const [property, value] of [["position", "fixed"], ["top", "0"], ["left", "0"], ["z-index", "2147483010"], ["display", "none"], ["margin", "0"], ["padding", "0"]] as const) host.style.setProperty(property, value, "important");
  const shadow = host.attachShadow({ mode: "open" });
  shadow.innerHTML = MARKUP;
  const panel = shadow.querySelector(".panel")!;
@@ -588,12 +590,15 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   if (interaction.kind === "external") {
    const current = interaction;
    if (current.selection.kind !== "offer" || !current.choice.binding) return;
-   consumedOffer = current.selection.offer; hide(); void quotes.addExternal(current.selection.offer, current.choice.binding); return;
+   consumedOffer = current.selection.offer; hide();
+   window.getSelection()?.removeAllRanges?.();
+   void quotes.addExternal(current.selection.offer, current.choice.binding); return;
   }
   if (interaction.kind !== "selection") return;
   const snapshot = interaction.snapshot;
   if (!snapshot.composer || !snapshot.agentId) return;
   hide();
+  window.getSelection()?.removeAllRanges?.();
   void quotes.add({ composer: snapshot.composer, anchor: snapshot.anchor, agentId: snapshot.agentId, formattedText: formatQuote(snapshot.source), preview: snapshot.preview, sourceRange: snapshot.range, openComment: true, focusComposer: false });
  };
  const openSide = () => {
@@ -624,6 +629,10 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   void startSideChat(client.paseo, { agentId, quote: formatQuote(current.snapshot.source), question: field.value }).then((side) => {
    if (disposed) return;
    client.openPanel("side-chat", { workspaceId: side.workspaceId, agentId: side.agentId, location: "explorer" });
+   try {
+    (client as PluginClientContext & { workspaceLayout?: (workspaceId: string) => { explorer?: { show?: () => void } } })
+     .workspaceLayout?.(side.workspaceId)?.explorer?.show?.();
+   } catch {}
    hide();
   }).catch((cause: unknown) => {
    if (disposed) return;
@@ -713,4 +722,27 @@ function installOwnedSelectionBar(client: PluginClientContext, owner: Installati
   host.removeEventListener("keydown", onHostKeyDown, true);
   host.remove();
  };
+}
+
+/**
+ * Reads the currently selected agent tab ID on web/desktop, preferring the pane
+ * that owns keyboard focus. Returns null off the web or when no agent tab is active.
+ */
+export function readActiveWebAgentId(): string | null {
+ if (Platform.OS !== "web" || typeof document === "undefined") return null;
+ const activePane = document.activeElement?.closest(PANE) ?? null;
+ if (activePane) {
+  const tabs = Array.from(activePane.querySelectorAll(ACTIVE_AGENT_TAB)).filter(isVisible);
+  if (tabs.length === 1) return agentIdOf(tabs[0]!);
+ }
+ const visibleTabs = Array.from(document.body.querySelectorAll(ACTIVE_AGENT_TAB)).filter(isVisible);
+ if (visibleTabs.length === 1) return agentIdOf(visibleTabs[0]!);
+ for (const tab of visibleTabs) {
+  const pane = tab.closest(PANE);
+  if (pane && Array.from(pane.querySelectorAll(COMPOSER)).some(isVisible)) {
+   const id = agentIdOf(tab);
+   if (id) return id;
+  }
+ }
+ return visibleTabs.length ? agentIdOf(visibleTabs[0]!) : null;
 }

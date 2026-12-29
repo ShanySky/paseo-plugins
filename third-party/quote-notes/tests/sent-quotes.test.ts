@@ -73,13 +73,20 @@ for (const provider of ["quote", "quote-notes"]) {
     try {
       await tick();
       const { element, shadow, button, panel } = controls(f);
-      assert.equal(button.textContent, "1 条注释");
+      assert.equal(button.getAttribute("aria-label"), "1 条注释");
+      assert.equal(button.querySelector(".chip-comment")!.textContent, "comment last line");
+      assert.equal(button.querySelector(".chip-quote")!.textContent, "“original line 2”");
+      assert.equal(button.querySelector<HTMLElement>(".chip-more")!.hidden, true);
       assert.equal(element.nextSibling, native); assert.equal(native.nextSibling, footer);
       assert.equal(f.doc.querySelector('[data-paseo-sent-quotes="popup"]')!.parentElement, f.doc.body);
       assert.equal(native.style.display, ""); assert.equal(frames[0].style.display, "none"); assert.equal(frames[1].style.display, "");
       assert.equal(f.native(), native); assert.equal(native.querySelector("img"), image); assert.equal(image.alt, "opened");
       native.querySelector<HTMLButtonElement>("[data-copy]")!.click(); assert.equal(f.copied().bodyCopied, defaults.message);
-      button.click(); assert.equal(panel.hidden, false); assert.equal(shadow.querySelector("pre")!.textContent, quote().text);
+      button.dispatchEvent(new f.dom.window.Event("pointerenter", { bubbles: true }));
+      assert.equal(panel.hidden, false);
+      assert.equal(shadow.querySelector(".quote-text")!.textContent, "original\nline 2");
+      assert.equal(shadow.querySelector(".comment-text")!.textContent, "comment\nlast line");
+      button.click(); assert.equal(panel.hidden, false);
       shadow.querySelector<HTMLButtonElement>(".copy")!.click(); await tick(); assert.equal(f.copied().quoteCopied, quote().text);
       await f.render({ ...props }); assert.equal(f.capsule(), element); assert.equal(panel.hidden, false);
       await new Promise((resolve) => setTimeout(resolve, 1050));
@@ -98,11 +105,15 @@ test("quote-only rows hide empty native shell reversibly, and numbered disclosur
   const dispose = f.install();
   try {
     await tick(); const { element, shadow, button, panel } = controls(f);
-    assert.equal(native.style.display, "none"); assert.equal(button.textContent, "2 条注释");
+    assert.equal(native.style.display, "none");
+    assert.equal(button.getAttribute("aria-label"), "2 条注释");
+    assert.equal(button.querySelector(".chip-more")!.textContent, "+1");
     button.dispatchEvent(new f.dom.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true, cancelable: true }));
-    assert.equal(panel.hidden, false); assert.equal(shadow.activeElement, panel); assert.equal(panel.tabIndex, -1); assert.deepEqual([...shadow.querySelectorAll("pre")].map((pre) => pre.textContent), [quote().text, second.text]);
-    assert.match(shadow.querySelectorAll(".entry-head")[1].textContent!, /^2\. /);
-    assert.equal(panel.style.width, "360px");
+    assert.equal(panel.hidden, false); assert.equal(shadow.activeElement, panel); assert.equal(panel.tabIndex, -1);
+    assert.deepEqual([...shadow.querySelectorAll(".quote-text")].map((pre) => pre.textContent), ["original\nline 2", "second"]);
+    assert.deepEqual([...shadow.querySelectorAll(".comment-text")].map((el) => el.textContent), ["comment\nlast line", "full content"]);
+    assert.equal(shadow.querySelectorAll(".entry-num")[1].textContent, "2。");
+    assert.equal(panel.style.width, "380px");
     assert.ok(Number.parseFloat(panel.style.left) >= 80);
     assert.ok(Number.parseFloat(panel.style.left) + Number.parseFloat(panel.style.width) <= 680);
     assert.equal(panel.style.maxHeight, "400px");
@@ -220,7 +231,8 @@ for (const failure of ["unavailable", "denied"] as const) {
       await tick(); const { shadow, button } = controls(f); button.click();
       const copy = shadow.querySelector<HTMLButtonElement>(".copy")!; copy.click(); await tick();
       assert.equal(copy.textContent, failure === "unavailable" ? "请选择全文复制" : "复制失败");
-      assert.equal(shadow.querySelector("pre")!.textContent, quote().text);
+      assert.equal(shadow.querySelector(".quote-text")!.textContent, "original\nline 2");
+      assert.equal(shadow.querySelector(".comment-text")!.textContent, "comment\nlast line");
     } finally { dispose(); await f.close(); }
   });
 }

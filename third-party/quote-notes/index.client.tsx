@@ -3,7 +3,8 @@ import type { PluginClientContext } from "@getpaseo/plugin/client";
 import * as ui from "@getpaseo/plugin/client/ui";
 import { Platform } from "react-native";
 import { SideChatPanel } from "./client/side-chat-panel";
-import { installSelectionBar } from "./client/web";
+import { installSelectionBar, readActiveWebAgentId } from "./client/web";
+import { installSideChatHeaderButtons } from "./client/side-chat-header";
 import { createAnnotationPreferences } from "./client/annotation-preferences";
 import { installAnnotationSettings } from "./client/annotation-settings";
 import { createSettingsLanguage } from "./client/settings-language";
@@ -39,12 +40,16 @@ export default function contribute(client: PluginClientContext) {
   const removeSettings = installAnnotationSettings(client, preferences, language);
   const removePanel = client.addWorkspacePanel({
     id: "side-chat",
-    title: "Side chat",
+    title: "侧边聊天",
     icon: "MessagesSquare",
     context: "agent",
     locations: ["explorer", "workspace"],
     Component: SideChatPanel,
   });
+  const removeSideChatHeader = installSideChatHeaderButtons(
+    client,
+    isWeb ? readActiveWebAgentId : undefined,
+  );
 
   if (isWeb) {
     const removeBar = installSelectionBar(client, preferences, language);
@@ -52,6 +57,7 @@ export default function contribute(client: PluginClientContext) {
     return () => {
       removeCardName();
       removeBar();
+      removeSideChatHeader();
       removePanel();
       removeSettings();
       language.dispose();
@@ -128,6 +134,7 @@ export default function contribute(client: PluginClientContext) {
     removeMobileSlash();
     removeMobileCommand();
     removeMobilePanel();
+    removeSideChatHeader();
     removePanel();
     removeSettings();
     language.dispose();
