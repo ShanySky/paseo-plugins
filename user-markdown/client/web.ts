@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import type { UserMarkdownPreferences } from "../shared/settings";
 import { renderMarkdownHtml } from "./markdown";
+import { extractRawPromptText } from "./prompt-text";
 
 /**
  * 仅在 Web / Desktop 宿主环境中运行，满足 Paseo 插件跨端无 DOM lib 编译规范。
@@ -26,6 +27,8 @@ interface DomNode {
   readonly isConnected: boolean;
   readonly nextSibling: DomNode | null;
   readonly previousSibling: DomNode | null;
+  readonly childNodes?: ArrayLike<DomNode>;
+  readonly nodeValue?: string | null;
   textContent: string | null;
 }
 
@@ -590,7 +593,7 @@ function containsProtectedNode(el: DomElement): boolean {
 }
 
 function findRawTextContainer(native: DomElement, expectedText: string): DomElement | null {
-  const direct = native.querySelector("[data-message-text]");
+  const direct = native.querySelector("[data-message-text], [data-prompt-text]");
   if (direct && !direct.closest(`[${VIEW_ATTR}]`)) {
     return direct;
   }
@@ -607,7 +610,7 @@ function findRawTextContainer(native: DomElement, expectedText: string): DomElem
     ) {
       return;
     }
-    const text = (node.textContent ?? "").trim();
+    const text = extractRawPromptText(node).trim();
     if (!text) return;
     if (text === normalizedExpected && !containsProtectedNode(node)) {
       candidate = node;
@@ -718,15 +721,23 @@ function inspectNativeImages(native: DomElement, bubbleEl: DomElement | null, ra
 const NATIVE_FOLD_LABEL_RE = /^(?:展开|收起|显示更多|显示更少|Show more|Show less|Show full prompt)$/i;
 
 function findNativeFoldButtons(native: DomElement): DomElement[] {
-  const buttons = native.querySelectorAll('button,[role="button"]');
+  const buttons = native.querySelectorAll('button,[role="button"],[data-testid="user-message-preview-control"]');
   const result: DomElement[] = [];
+  const seen = new Set<DomElement>();
   for (let i = 0; i < buttons.length; i += 1) {
     const btn = buttons[i]!;
+    if (seen.has(btn)) continue;
     if (btn.closest(`[${VIEW_ATTR}]`) || btn.closest(`[${IMAGES_ATTR}]`)) continue;
     if (btn.closest(TRAILING_ROW_SELECTOR)) continue;
     if (btn.closest("[data-paseo-sent-quote-hidden]")) continue;
+    if (btn.matches('[data-testid="user-message-preview-control"]')) {
+      seen.add(btn);
+      result.push(btn);
+      continue;
+    }
     const text = (btn.textContent ?? "").trim();
     if (NATIVE_FOLD_LABEL_RE.test(text)) {
+      seen.add(btn);
       result.push(btn);
     }
   }
@@ -882,7 +893,7 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
 
     let contentSize = stored.contentFontSize;
     if (contentSize === null) {
-      const nativeText = env.document.querySelector(`${NATIVE_SELECTOR} [data-message-text]`);
+      const nativeText = env.document.querySelector(`${NATIVE_SELECTOR} [data-message-text], ${NATIVE_SELECTOR} [data-prompt-text]`);
       if (nativeText && !nativeText.closest(`[${VIEW_ATTR}]`)) {
         contentSize = parsePixelFontSize(env.getComputedStyle(nativeText).getPropertyValue("font-size"));
       }
@@ -1029,7 +1040,7 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
     const fiberInfo = readFiberMessage(native);
     const existingView = native.querySelector(`[${VIEW_ATTR}="1"]`);
     const rawEl = findRawTextContainer(native, fiberInfo?.message ?? "");
-    const rawText = fiberInfo?.message ?? rawEl?.textContent ?? "";
+    const rawText = fiberInfo?.message ?? extractRawPromptText(rawEl);
     const hasText = rawText.trim().length > 0;
 
     const initialImages = prefs.detachImages
@@ -1338,7 +1349,7 @@ export function installUserMessageMarkdown(initialPrefs: UserMarkdownPreferences
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["data-testid", "data-message-id", "data-message-text", "src"],
+    attributeFilter: ["data-testid", "data-message-id", "data-message-text", "data-prompt-text", "data-token-source", "src"],
   });
 
   const onClick = (event: DomEvent) => {
