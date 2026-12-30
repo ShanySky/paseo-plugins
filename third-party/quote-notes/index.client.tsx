@@ -47,12 +47,11 @@ export default function contribute(client: PluginClientContext) {
     locations: ["explorer", "workspace"],
     Component: SideChatPanel,
   });
-  const removeSideChatHeader = installSideChatHeaderButtons(
-    client,
-    isWeb ? readActiveWebAgentId : undefined,
-  );
-
   if (isWeb) {
+    const removeSideChatHeader = installSideChatHeaderButtons(
+      client,
+      readActiveWebAgentId,
+    );
     const removeBar = installSelectionBar(client, preferences, language);
     const removeCardName = installPluginCardName();
     return () => {
@@ -136,7 +135,6 @@ export default function contribute(client: PluginClientContext) {
     removeMobileSlash();
     removeMobileCommand();
     removeMobilePanel();
-    removeSideChatHeader();
     removePanel();
     removeSettings();
     language.dispose();
