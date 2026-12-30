@@ -177,13 +177,15 @@ export default function contribute(client: PluginClientContext) {
     void syncWorkspaces();
   }
 
-  const stopEvents = client.subscribe(viewerEventsSubscription, {}, (event) => {
-    if (isWeb && event.type === "workspace_created" && event.workspaceId) {
-      trackWorkspace(event.workspaceId);
-    } else if (isWeb && event.type === "workspace_archived" && event.workspaceId) {
-      untrackWorkspace(event.workspaceId);
-    }
-  });
+  const stopEvents = isWeb
+    ? client.subscribe(viewerEventsSubscription, {}, (event) => {
+        if (event.type === "workspace_created" && event.workspaceId) {
+          trackWorkspace(event.workspaceId);
+        } else if (event.type === "workspace_archived" && event.workspaceId) {
+          untrackWorkspace(event.workspaceId);
+        }
+      })
+    : () => {};
 
   const stopWebBridge = isWeb ? installWebImageBridge({
     getActiveContext(agentIdHint) {
