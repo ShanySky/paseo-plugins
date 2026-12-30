@@ -439,32 +439,41 @@ test("P1-1 & P1-2 regressions: keyed tray cards preserve click target while dism
   }
 });
 
-test("Plan A native attachment tray concealment: hides compact folded tray for quote-only drafts and preserves it when images exist", async () => {
+test("Plan A legacy native attachment tray concealment: hides confirmed quote-only pills and preserves unverified folded or mixed trays", async () => {
   const host = createMemoryDraftHost();
   const { binding, input, anchor, dom } = setup();
   const root = dom.window.document.querySelector<HTMLElement>('[data-testid="message-input-root"]')!;
   const nativeTray = dom.window.document.createElement("div");
   nativeTray.setAttribute("data-testid", "composer-attachment-tray");
-  nativeTray.innerHTML = `<button type="button">2 个附件 摘要 ^</button>`;
   root.append(nativeTray);
 
   const plugin = installQuoteComposer({ owner: fixtureOwner, discover: async () => host });
   try {
     await settle();
-    await plugin.add({ composer: input, anchor, agentId: binding.agentId, formattedText: "> A", preview: "A", openComment: false });
-    await plugin.add({ composer: input, anchor, agentId: binding.agentId, formattedText: "> B", preview: "B", openComment: false });
-    await settle();
-    assert.ok(nativeTray.hasAttribute("data-paseo-quote-hidden"), "quote-only compact tray should be concealed");
+    const first = await plugin.add({ composer: input, anchor, agentId: binding.agentId, formattedText: "> A", preview: "A", openComment: false });
+    const second = await plugin.add({ composer: input, anchor, agentId: binding.agentId, formattedText: "> B", preview: "B", openComment: false });
+    assert.equal(first.kind, "committed");
+    assert.equal(second.kind, "committed");
+    if (first.kind !== "committed" || second.kind !== "committed") return;
 
-    // Add a non-quote image attachment into draft -> native tray must become visible again.
-    const key = host.key(binding.hostId, binding.agentId);
-    const current = host.read(key)!;
-    host.save(key, {
-      ...current,
-      attachments: [...current.attachments, { kind: "image", metadata: { id: "img-1" } }],
-    });
+    // Unverified folded summary without Fiber must NOT be blindly hidden
+    nativeTray.innerHTML = `<button type="button">2 个附件 摘要 ^</button>`;
+    await settle();
+    assert.equal(nativeTray.hasAttribute("data-paseo-quote-hidden"), false, "unverified folded summary must stay visible");
+
+    // Confirmed quote-only pills in legacy tray hide both pills and the enclosing tray
+    nativeTray.innerHTML = `<div data-testid="composer-plugin-resource-attachment-pill">quote-${first.ref.id}</div><div data-testid="composer-plugin-resource-attachment-pill">quote-${second.ref.id}</div>`;
+    await settle();
+    assert.ok(nativeTray.hasAttribute("data-paseo-quote-hidden"), "confirmed quote-only legacy tray should be concealed");
+
+    // Add a non-quote image pill alongside quote pills -> tray stays visible while only quote pills are hidden
+    const imagePill = dom.window.document.createElement("div");
+    imagePill.setAttribute("data-testid", "composer-image-attachment-pill");
+    imagePill.textContent = "photo.png";
+    nativeTray.append(imagePill);
     await settle();
     assert.equal(nativeTray.hasAttribute("data-paseo-quote-hidden"), false, "mixed tray with image must stay visible");
+    assert.equal(imagePill.hasAttribute("data-paseo-quote-hidden"), false, "image pill stays visible in legacy fallback");
   } finally {
     plugin.dispose();
     dom.window.close();

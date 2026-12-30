@@ -10,6 +10,9 @@ export const COMPACT_SENT_MODULES = {
   message: ["UserMessage", "AssistantMessage", "MessageOuterSpacingProvider", "STREAM_METADATA_FONT_SIZE"],
   compact: ["CompactMessageAttachments"],
 };
+export const OPTIONAL_SENT_CHIP_MODULES = {
+  chip: ["AttachmentChip"],
+};
 const callable = z.custom<(...args: unknown[]) => unknown>((value) => typeof value === "function");
 const memo = z.object({ $$typeof: z.custom<symbol>((value) => value === Symbol.for("react.memo")), type: callable });
 const reference = z.custom<object>((value) => typeof value === "object" && value !== null);
@@ -20,7 +23,27 @@ export type SentNative = Readonly<{
   frame?: unknown;
   label?: unknown;
   compact?: unknown;
+  chip?: unknown;
 }>;
+
+const LEGACY_USER_TERMS = ["serverId", "agentId", "messageId", "message", "images", "attachments", "isPending", "user-message", "user-message-trailing-row"];
+const SHELL_USER_TERMS = ["author", "images", "attachments", "isPending"];
+
+function matchesCompactUserComponent(component: Function): boolean {
+  const source = Function.prototype.toString.call(component);
+  if (LEGACY_USER_TERMS.every((term) => source.includes(term))) return true;
+  return SHELL_USER_TERMS.every((term) => source.includes(term))
+    && (source.includes("isFirstInGroup") || source.includes("isLastInGroup"));
+}
+
+function inspectOptionalAttachmentChip(chipModule: unknown): unknown {
+  if (!chipModule || typeof chipModule !== "object") return undefined;
+  const parsed = z.object({ AttachmentChip: callable }).safeParse(chipModule);
+  if (!parsed.success) return undefined;
+  const source = Function.prototype.toString.call(parsed.data.AttachmentChip);
+  if (!["entry", "onOpen", "hidden"].every((term) => source.includes(term))) return undefined;
+  return parsed.data.AttachmentChip;
+}
 
 export function inspectSentNative(message: unknown, attachment: unknown): Readonly<{ kind: "legacy"; user: object; frame: unknown; label: unknown }> {
   const messageModule = z.object({ UserMessage: reference, AssistantMessage: z.unknown(),
@@ -28,7 +51,7 @@ export function inspectSentNative(message: unknown, attachment: unknown): Readon
   const user = memo.parse(messageModule.UserMessage);
   const pills = z.object({ AttachmentFrame: callable, AttachmentLabel: callable, AttachmentPill: callable, AttachmentThumbnail: callable }).parse(attachment);
   const signatures: [Function, string[]][] = [
-    [user.type, ["serverId", "agentId", "messageId", "message", "images", "attachments", "isPending", "user-message", "user-message-trailing-row"]],
+    [user.type, LEGACY_USER_TERMS],
     [pills.AttachmentFrame, ["onPress", "accessibilityLabel", "testID", "children"]],
     [pills.AttachmentLabel, ["icon", "title", "subtitle"]],
   ];
@@ -38,19 +61,26 @@ export function inspectSentNative(message: unknown, attachment: unknown): Readon
   return { kind: "legacy", user: messageModule.UserMessage, frame: pills.AttachmentFrame, label: pills.AttachmentLabel };
 }
 
-export function inspectCompactSentNative(message: unknown, compactModule: unknown): Readonly<{ kind: "compact"; user: object; compact: unknown }> {
+export function inspectCompactSentNative(
+  message: unknown,
+  compactModule: unknown,
+  chipModule?: unknown,
+): Readonly<{ kind: "compact"; user: object; compact: unknown; chip?: unknown }> {
   const messageModule = z.object({ UserMessage: reference, AssistantMessage: z.unknown(),
     MessageOuterSpacingProvider: callable, STREAM_METADATA_FONT_SIZE: z.number() }).parse(message);
   const user = memo.parse(messageModule.UserMessage);
   const compact = z.object({ CompactMessageAttachments: callable }).parse(compactModule);
-  const signatures: [Function, string[]][] = [
-    [user.type, ["serverId", "agentId", "messageId", "message", "images", "attachments", "isPending", "user-message", "user-message-trailing-row"]],
-    [compact.CompactMessageAttachments, ["images", "attachments", "CompactAttachments"]],
-  ];
-  if (!signatures.every(([component, terms]) => terms.every((term) => Function.prototype.toString.call(component).includes(term)))) {
+  const compactSource = Function.prototype.toString.call(compact.CompactMessageAttachments);
+  if (
+    !matchesCompactUserComponent(user.type) ||
+    !["images", "attachments", "CompactAttachments"].every((term) => compactSource.includes(term))
+  ) {
     throw new Error("Paseo 原生消息组件已变化，保留原生附件。");
   }
-  return { kind: "compact", user: messageModule.UserMessage, compact: compact.CompactMessageAttachments };
+  const chip = inspectOptionalAttachmentChip(chipModule);
+  return chip
+    ? { kind: "compact", user: messageModule.UserMessage, compact: compact.CompactMessageAttachments, chip }
+    : { kind: "compact", user: messageModule.UserMessage, compact: compact.CompactMessageAttachments };
 }
 
 export async function discoverSentNative(signal: AbortSignal): Promise<SentNative> {
@@ -70,8 +100,15 @@ export async function discoverSentNative(signal: AbortSignal): Promise<SentNativ
       lastError ??= compactResolveError;
     }
     if (compactIds) {
+      let chipModule: unknown;
       try {
-        return inspectCompactSentNative(requireModule(compactIds.message), requireModule(compactIds.compact));
+        const chipIds = resolveModuleIds(source, OPTIONAL_SENT_CHIP_MODULES);
+        chipModule = requireModule(chipIds.chip);
+      } catch {
+        chipModule = undefined;
+      }
+      try {
+        return inspectCompactSentNative(requireModule(compactIds.message), requireModule(compactIds.compact), chipModule);
       } catch (compactInspectError) {
         resolvedError = compactInspectError;
       }

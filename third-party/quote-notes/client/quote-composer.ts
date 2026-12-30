@@ -6,6 +6,22 @@ import {
   annotationPalette as palette,
 } from "./annotation-visuals";
 import {
+  computeMixedTrayLayout,
+  discoverComposerImageHost,
+  draftAttachmentIdentity,
+  evaluateNativeTrayConcealment,
+  inspectNativeComposerAttachments,
+  invokeSafeNativeImageOpen,
+  invokeSafeNativeImageRemove,
+  previewCacheKey,
+  PreviewUrlPool,
+  readDraftImages,
+  type ComposerImageAttachment,
+  type ComposerImageHost,
+  type ComposerImageMetadata,
+  type NativeComposerAttachmentSnapshot,
+} from "./composer-images";
+import {
   bindComposer, bindingStatus, COMPOSER_INPUT_SELECTOR, currentHostId, discoverDraftHost, isComposerInput, makeQuote, mutateQuotes, readQuotes, reason, writeQuoteComment,
   bindingElement, bindingCard, isStoreBinding, type DraftBinding, type StoreBinding, type ComposerBinding, type DraftHost, type InstallationOwner, type QuoteAttachment, type QuoteRef, type WriteOutcome,
 } from "./host-draft-bridge";
@@ -18,29 +34,45 @@ import { discoverSourceHost, type SourceHost, type ExternalOffer, type ExternalS
 export type { QuoteRef } from "./host-draft-bridge";
 
 const SOURCE_BADGE_SIZE = 26;
-const MAX_VISIBLE_CARDS = 4;
+const PREVIEW_IMAGES_PER_PAGE = 16;
+const IMAGE_PLACEHOLDER_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5a1.5 1.5 0 0 0-2.1 0L7 18"/></svg>`;
 const CSS = `
 :host{font-family:var(--quote-font,system-ui,sans-serif);font-size:12px;color:var(--quote-fg);line-height:1.45}
 *{box-sizing:border-box}button{font:inherit;color:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}
-.tray{display:flex;align-items:stretch;gap:8px;width:100%;min-width:0;padding:2px 0 0;overflow:visible}
+.tray{display:flex;align-items:flex-end;gap:8px;width:100%;min-width:0;padding:2px 0 0;overflow:visible}
+.img-wrap{position:relative;flex:0 0 68px;width:68px;height:68px;display:flex}
+.img-card{width:68px;height:68px;padding:0;border:1px solid var(--quote-border);border-radius:14px;overflow:hidden;background:var(--quote-card-bg,var(--quote-chip));color:var(--quote-fg);display:flex;align-items:center;justify-content:center;transition:border-color 120ms ease,background-color 120ms ease}
+.img-card:hover{border-color:var(--quote-muted);background:var(--quote-card-hover,var(--quote-hover))}
+.img-thumb{width:100%;height:100%;object-fit:cover;display:block}
+.img-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:100%;height:100%;padding:6px;color:var(--quote-muted);font-size:10px;line-height:1.2;text-align:center}
+.img-placeholder-name{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card-wrap{position:relative;flex:0 1 180px;min-width:108px;max-width:210px;display:flex}
 .card{width:100%;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:7px 10px;border:1px solid var(--quote-border);border-radius:12px;background:var(--quote-card-bg,var(--quote-chip));color:var(--quote-fg);text-align:left;transition:background-color 120ms ease,border-color 120ms ease}
 .card:hover{background:var(--quote-card-hover,var(--quote-hover))}
-.card:focus-visible,.card-close:focus-visible,.overflow:focus-visible,button:focus-visible{outline:2px solid var(--quote-muted);outline-offset:2px}
+.card:focus-visible,.img-card:focus-visible,.preview-img-card:focus-visible,.card-close:focus-visible,.overflow:focus-visible,button:focus-visible{outline:2px solid var(--quote-muted);outline-offset:2px}
 .card-head{display:flex;align-items:center;gap:5px;width:100%;min-width:0;font-size:12.5px;font-weight:500;line-height:1.35;color:var(--quote-fg)}
 .card-head svg{flex-shrink:0;color:var(--quote-muted)}
 .card-comment{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card-quote{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:1.35;color:var(--quote-muted)}
 .card-close{position:absolute;top:-6px;right:-6px;width:18px;height:18px;padding:0;border:0;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;background:var(--quote-close-bg,rgba(110,118,129,.82));color:var(--quote-close-fg,#fff);font-size:12px;line-height:1;opacity:0;pointer-events:none;transition:opacity 120ms ease,background-color 120ms ease;z-index:2}
-.card-wrap:hover .card-close,.card-wrap:focus-within .card-close{opacity:1;pointer-events:auto}
+.card-wrap:hover .card-close,.card-wrap:focus-within .card-close,.img-wrap:hover .card-close,.img-wrap:focus-within .card-close,.preview-img-wrap:hover .card-close,.preview-img-wrap:focus-within .card-close{opacity:1;pointer-events:auto}
 .card-close:hover{background:var(--quote-close-hover,rgba(82,90,100,.95))}
-.overflow{flex:0 0 auto;min-width:34px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--quote-muted);font-size:13px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.overflow{flex:0 0 auto;min-width:34px;height:34px;padding:0 10px;border:0;border-radius:12px;background:transparent;color:var(--quote-muted);font-size:13px;font-weight:500;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;align-self:center}
 .overflow:hover{background:var(--quote-hover);color:var(--quote-fg)}
 .tooltip{border:1px solid var(--quote-border);border-radius:14px;background:var(--quote-surface,var(--quote-bg));color:var(--quote-fg);box-shadow:var(--quote-shadow,0 8px 24px #0002);padding:8px 14px;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;max-width:min(300px,calc(100vw - 16px))}
 .preview{border:1px solid var(--quote-border);border-radius:14px;background:var(--quote-surface,var(--quote-bg));box-shadow:var(--quote-shadow,0 8px 24px #0002);overflow:hidden;max-height:min(480px,65vh);display:flex;flex-direction:column}
-header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--quote-border);font-weight:600}
-.close,.remove,.edit,.footer button{border:0;border-radius:5px;background:transparent;padding:3px 6px;color:var(--quote-muted)}.close:hover,.remove:hover,.edit:hover,.footer button:hover{background:var(--quote-hover)}
-.entries{overflow:auto;overscroll-behavior:contain}.entry{padding:11px 12px}.entry+.entry{border-top:1px solid var(--quote-border)}
+header{flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--quote-border);font-weight:600}
+.close,.remove,.edit,.footer button,.pager button{border:0;border-radius:5px;background:transparent;padding:3px 6px;color:var(--quote-muted)}.close:hover,.remove:hover,.edit:hover,.footer button:hover,.pager button:hover{background:var(--quote-hover)}
+.preview-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column}
+.preview-images{flex:0 0 auto;padding:10px 12px;border-bottom:1px solid var(--quote-border);display:flex;flex-direction:column;gap:8px}
+.preview-images[hidden]{display:none}
+.preview-img-grid{display:flex;flex-wrap:wrap;gap:8px}
+.preview-img-wrap{position:relative;width:56px;height:56px;display:flex}
+.preview-img-card{width:56px;height:56px;padding:0;border:1px solid var(--quote-border);border-radius:10px;overflow:hidden;background:var(--quote-card-bg,var(--quote-chip));color:var(--quote-fg);display:flex;align-items:center;justify-content:center}
+.preview-img-card:hover{border-color:var(--quote-muted)}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--quote-muted)}
+.pager[hidden]{display:none}
+.entries{flex:0 0 auto}.entries[hidden]{display:none}.entry{padding:11px 12px}.entry+.entry{border-top:1px solid var(--quote-border)}
 .entry-head{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--quote-muted)}
 .entry-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.entry-head>.edit,.entry-head>.remove{flex-shrink:0;white-space:nowrap}
 .source{display:block;width:100%;text-align:left;border:0;background:none;padding:0}.comment{margin-top:6px;color:var(--quote-muted);white-space:pre-wrap;overflow-wrap:anywhere}.editor{padding:10px}.footer{display:flex;justify-content:flex-end;gap:6px;margin-top:6px}.status,.location{font-size:11px;color:var(--quote-muted)}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0 0;user-select:text;-webkit-user-select:text}
@@ -69,12 +101,24 @@ interface TrayCard {
   quoteEl: HTMLSpanElement;
   close: HTMLButtonElement;
 }
+interface TrayImageCard {
+  wrap: HTMLDivElement;
+  card: HTMLButtonElement;
+  img: HTMLImageElement;
+  placeholder: HTMLDivElement;
+  placeholderName: HTMLSpanElement;
+  close: HTMLButtonElement;
+}
 interface Projection {
   binding: ComposerBinding;
   element: HTMLDivElement;
   tray: HTMLDivElement;
   overflow: HTMLButtonElement;
   cards: Map<QuoteRef["id"], TrayCard>;
+  imageCards: Map<string, TrayImageCard>;
+  visibleOwnedPreviewKeys: Set<string>;
+  trayObserver: MutationObserver | null;
+  observedTray: HTMLElement | null;
   traySignature: string;
 }
 export interface QuoteComposer {
@@ -89,7 +133,7 @@ export type AddResult =
   | { kind: "uncertain"; ref: QuoteRef; reason: string }
   | Extract<WriteOutcome, { kind: "not-written" }>;
 
-export function installQuoteComposer(options: { owner: InstallationOwner; discover?: (signal: AbortSignal) => Promise<DraftHost>; discoverSources?: (input: { owner: InstallationOwner; signal: AbortSignal }) => Promise<SourceHost>; preferences?: AnnotationPreferences }): QuoteComposer {
+export function installQuoteComposer(options: { owner: InstallationOwner; discover?: (signal: AbortSignal) => Promise<DraftHost>; discoverImages?: (signal: AbortSignal) => Promise<ComposerImageHost>; discoverSources?: (input: { owner: InstallationOwner; signal: AbortSignal }) => Promise<SourceHost>; preferences?: AnnotationPreferences }): QuoteComposer {
   const lifetime = new AbortController();
   const sources = new QuoteSources();
   const marker = `quote-${crypto.randomUUID()}`;
@@ -99,14 +143,38 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
   styles.textContent = `[data-paseo-quote-hidden="${marker}"]{display:none!important}[data-testid="agent-chat-scroll"] ::selection{background-color:rgba(130,178,142,0.26)!important;color:inherit!important}`;
   document.head.append(styles);
   let host: DraftHost | null = null;
+  let imageHost: ComposerImageHost | null = null;
+  let previewPool: PreviewUrlPool | null = null;
   let unsubscribe = () => {};
   let scheduled = false;
   let frame = 0;
   let revision = 0;
+  type RemoveLock = { targetKey: string; timer: number };
+  const removingLocks = new Map<string, RemoveLock>();
+  const forcedNativeFallbackScopes = new Set<string>();
+  const lastScopeAttachmentSignature = new Map<string, string>();
   type Pending = { comment: string; revision: number } & ({ kind: "saving" } | { kind: "error"; reason: string });
   const pending = new Map<string, Map<QuoteRef["id"], Pending>>();
   type Row = { element: HTMLDivElement; source: HTMLButtonElement; text: HTMLPreElement; comment: HTMLDivElement; label: HTMLSpanElement; edit: HTMLButtonElement; remove: HTMLButtonElement; status: HTMLDivElement };
-  type Summary = { element: HTMLDivElement; projection: Projection; mode: "hover" | "pinned"; rows: Map<QuoteRef["id"], Row>; container: HTMLElement; heading: HTMLElement; notice: HTMLElement };
+  type Summary = {
+    element: HTMLDivElement;
+    projection: Projection;
+    mode: "hover" | "pinned";
+    rows: Map<QuoteRef["id"], Row>;
+    imageCards: Map<string, TrayImageCard>;
+    visibleOwnedPreviewKeys: Set<string>;
+    imagePage: number;
+    imagesSection: HTMLDivElement;
+    imagesGrid: HTMLDivElement;
+    pager: HTMLDivElement;
+    prevPage: HTMLButtonElement;
+    nextPage: HTMLButtonElement;
+    pageLabel: HTMLSpanElement;
+    container: HTMLElement;
+    heading: HTMLElement;
+    notice: HTMLElement;
+    resizeObserver: ResizeObserver | null;
+  };
   let preview: Summary | null = null;
   type BadgeTooltip = { element: HTMLDivElement; body: HTMLDivElement; projection: Projection; id: QuoteRef["id"]; anchor: HTMLButtonElement };
   let badgeTooltip: BadgeTooltip | null = null;
@@ -122,6 +190,208 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
   const decorations = new Map<Projection, Map<QuoteRef["id"], { element: HTMLDivElement; button: HTMLButtonElement; highlights: HTMLDivElement[] }>>();
   const scopeOf = (binding: DraftBinding) => host?.key(binding.hostId, binding.agentId) ?? `${binding.hostId}\0${binding.agentId}`;
   const quotesFor = (binding: DraftBinding) => host ? readQuotes(host.read(scopeOf(binding))) : [];
+  const imagesFor = (binding: DraftBinding) => host ? readDraftImages(host.read(scopeOf(binding))) : [];
+  const clearOwnedImgIfTokenMatches = (card: TrayImageCard, cacheKey: string, token: number) => {
+    if (card.img.dataset.ownedKey === cacheKey && card.img.dataset.ownedToken === String(token)) {
+      card.img.removeAttribute("src");
+      delete card.img.dataset.ownedKey;
+      delete card.img.dataset.ownedToken;
+      card.img.hidden = true;
+      card.placeholder.hidden = false;
+    }
+  };
+  const onOwnedPreviewReleased = (cacheKey: string, token: number) => {
+    for (const projection of projections.values()) {
+      for (const card of projection.imageCards.values()) clearOwnedImgIfTokenMatches(card, cacheKey, token);
+    }
+    if (preview) {
+      for (const card of preview.imageCards.values()) clearOwnedImgIfTokenMatches(card, cacheKey, token);
+    }
+  };
+  const reconcilePreviewPool = () => {
+    if (!previewPool) return;
+    const activeOwnedKeys = new Set<string>();
+    for (const projection of projections.values()) {
+      for (const key of projection.visibleOwnedPreviewKeys) activeOwnedKeys.add(key);
+    }
+    if (preview) {
+      for (const key of preview.visibleOwnedPreviewKeys) activeOwnedKeys.add(key);
+    }
+    previewPool.retain(activeOwnedKeys);
+  };
+  const detachTrayObserver = (projection: Projection) => {
+    projection.trayObserver?.disconnect();
+    projection.trayObserver = null;
+    projection.observedTray = null;
+  };
+  const ensureTrayObserver = (projection: Projection, root: HTMLElement | null) => {
+    const tray = root?.querySelector<HTMLElement>('[data-testid="composer-attachment-tray"]') ?? null;
+    if (tray === projection.observedTray) return;
+    detachTrayObserver(projection);
+    if (!tray) return;
+    const trayObserver = new MutationObserver(() => schedule());
+    trayObserver.observe(tray, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["src"],
+    });
+    projection.trayObserver = trayObserver;
+    projection.observedTray = tray;
+  };
+  const releaseScopeRemoveLock = (scope: string) => {
+    const lock = removingLocks.get(scope);
+    if (!lock) return;
+    window.clearTimeout(lock.timer);
+    removingLocks.delete(scope);
+  };
+  const resolveImageMetadata = (image: ComposerImageAttachment, snapshot: NativeComposerAttachmentSnapshot | null): ComposerImageMetadata | null => {
+    if (image.metadata) return image.metadata;
+    const entry = snapshot?.entries.find((item) => item.key === image.key);
+    return entry?.lead?.metadata ?? null;
+  };
+  const applyImageVisual = (
+    node: TrayImageCard,
+    image: ComposerImageAttachment,
+    snapshot: NativeComposerAttachmentSnapshot | null,
+    ownedKeysCollector: Set<string>,
+  ): string => {
+    const borrowed = snapshot?.borrowedSrcByKey.get(image.key) ?? null;
+    if (borrowed) {
+      if (node.img.getAttribute("src") !== borrowed || node.img.dataset.ownedKey) {
+        delete node.img.dataset.ownedKey;
+        delete node.img.dataset.ownedToken;
+        node.img.setAttribute("src", borrowed);
+      }
+      node.img.hidden = false;
+      node.placeholder.hidden = true;
+      return `b:${borrowed}`;
+    }
+
+    // Native 4001/4003 renders hidden measurement chips that resolve URLs via 4006->2986 asynchronously.
+    // Wait for trayObserver src updates instead of duplicate decoding when the native chip is mounted.
+    const nativeChipMounted = Boolean(snapshot?.mountedChipKeys.has(image.key));
+    if (!nativeChipMounted && previewPool) {
+      const metadata = resolveImageMetadata(image, snapshot);
+      if (metadata) {
+        const cacheKey = previewCacheKey(metadata);
+        // Retain desired key regardless of acquire outcome (ready/loading/failed/budget-deferred) so failed keys stay suppressed while visible.
+        ownedKeysCollector.add(cacheKey);
+        const acquired = previewPool.acquire(metadata);
+        if (acquired.status === "ready") {
+          if (
+            node.img.getAttribute("src") !== acquired.url ||
+            node.img.dataset.ownedKey !== cacheKey ||
+            node.img.dataset.ownedToken !== String(acquired.token)
+          ) {
+            node.img.dataset.ownedKey = cacheKey;
+            node.img.dataset.ownedToken = String(acquired.token);
+            node.img.setAttribute("src", acquired.url);
+          }
+          node.img.hidden = false;
+          node.placeholder.hidden = true;
+          return `o:${acquired.token}:${acquired.url}`;
+        }
+      }
+    }
+
+    if (node.img.hasAttribute("src")) {
+      node.img.removeAttribute("src");
+      delete node.img.dataset.ownedKey;
+      delete node.img.dataset.ownedToken;
+    }
+    node.img.hidden = true;
+    node.placeholder.hidden = false;
+    if (node.placeholderName.textContent !== image.fileName) node.placeholderName.textContent = image.fileName;
+    return `p:${image.fileName}`;
+  };
+  const openNativeImage = (projection: Projection, imageKey: string) => {
+    if (!imageHost) return;
+    const root = projection.binding.input.closest<HTMLElement>('[data-testid="message-input-root"]');
+    if (!root) return;
+    closePreview(false);
+    closeEditor(false);
+    closeBadgeTooltip();
+    invokeSafeNativeImageOpen({ rootElement: root, host: imageHost, targetKey: imageKey });
+  };
+  const removeNativeImage = (projection: Projection, imageKey: string) => {
+    const scope = scopeOf(projection.binding);
+    if (removingLocks.has(scope)) return;
+    if (!host || !imageHost || bindingStatus(projection.binding) !== "ready") return;
+    const root = projection.binding.input.closest<HTMLElement>('[data-testid="message-input-root"]');
+    const draft = host.read(scope);
+    if (!root || !draft) return;
+    const latestImages = readDraftImages(draft);
+    const matching = latestImages.filter((item) => item.key === imageKey);
+    if (matching.length !== 1) {
+      forcedNativeFallbackScopes.add(scope);
+      schedule();
+      return;
+    }
+    const target = matching[0]!;
+    const timer = window.setTimeout(() => {
+      const currentLock = removingLocks.get(scope);
+      if (!currentLock || currentLock.timer !== timer) return;
+      removingLocks.delete(scope);
+      if (lifetime.signal.aborted) return;
+      const latestDraft = host?.read(scope);
+      const stillPresent = readDraftImages(latestDraft).some((item) => item.key === currentLock.targetKey);
+      if (stillPresent) {
+        forcedNativeFallbackScopes.add(scope);
+      }
+      schedule();
+    }, 160);
+    removingLocks.set(scope, { targetKey: target.key, timer });
+    const outcome = invokeSafeNativeImageRemove({
+      rootElement: root,
+      host: imageHost,
+      draftAttachments: draft.attachments,
+      targetKey: target.key,
+      targetAttachmentIndex: target.attachmentIndex,
+    });
+    if (!outcome.ok) {
+      releaseScopeRemoveLock(scope);
+      forcedNativeFallbackScopes.add(scope);
+      schedule();
+      return;
+    }
+    schedule();
+  };
+  const createImageCardNode = (projection: Projection, imageKey: string, variant: "tray" | "preview"): TrayImageCard => {
+    const wrap = document.createElement("div");
+    wrap.className = variant === "tray" ? "img-wrap" : "preview-img-wrap";
+    wrap.setAttribute("role", "listitem");
+    wrap.setAttribute("data-image-key", imageKey);
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = variant === "tray" ? "img-card" : "preview-img-card";
+    const img = document.createElement("img");
+    img.className = "img-thumb";
+    img.alt = "";
+    img.hidden = true;
+    const placeholder = document.createElement("div");
+    placeholder.className = "img-placeholder";
+    placeholder.innerHTML = `${IMAGE_PLACEHOLDER_ICON}<span class="img-placeholder-name"></span>`;
+    const placeholderName = placeholder.querySelector<HTMLSpanElement>(".img-placeholder-name")!;
+    card.append(img, placeholder);
+    card.addEventListener("click", () => openNativeImage(projection, imageKey));
+
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "card-close";
+    close.textContent = "×";
+    close.title = "移除图片";
+    close.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (close.disabled) return;
+      removeNativeImage(projection, imageKey);
+    });
+
+    wrap.append(card, close);
+    return { wrap, card, img, placeholder, placeholderName, close };
+  };
   const sourceFor = (binding: DraftBinding, id: QuoteRef["id"]) => {
     const source = sources.resolve(scopeOf(binding), id);
     return source?.transcript === binding.anchor ? source : sources.externalFor(scopeOf(binding), id);
@@ -403,15 +673,76 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
   function closePreview(focus: boolean) {
     if (!preview) return;
     const current = preview; preview = null;
+    current.resizeObserver?.disconnect();
+    current.visibleOwnedPreviewKeys.clear();
     current.element.remove(); current.projection.overflow.setAttribute("aria-expanded", "false");
+    reconcilePreviewPool();
     if (focus && current.projection.binding.input.isConnected) current.projection.binding.input.focus({ preventScroll: true });
   }
   function updatePreview() {
     if (!preview) return;
     const current = preview, { binding } = current.projection, scope = scopeOf(binding);
-    const entries = quotesFor(binding), ids = new Set(entries.map((entry) => entry.item.id));
-    if (!entries.length) { closePreview(false); binding.input.focus({ preventScroll: true }); return; }
-    current.heading.textContent = `${entries.length} 条注释`;
+    const entries = quotesFor(binding);
+    const images = imageHost && !forcedNativeFallbackScopes.has(scope) ? imagesFor(binding) : [];
+    const ids = new Set(entries.map((entry) => entry.item.id));
+    if (!entries.length && !images.length) {
+      closePreview(false);
+      binding.input.focus({ preventScroll: true });
+      return;
+    }
+    if (images.length > 0 && entries.length > 0) current.heading.textContent = `${images.length} 张图片 · ${entries.length} 条注释`;
+    else if (images.length > 0) current.heading.textContent = `${images.length} 张图片`;
+    else current.heading.textContent = `${entries.length} 条注释`;
+
+    const locked = bindingStatus(binding) !== "ready";
+    const root = binding.input.closest<HTMLElement>('[data-testid="message-input-root"]');
+    const snapshot = images.length > 0 && root && imageHost ? inspectNativeComposerAttachments(root, imageHost) : null;
+    const nextPreviewOwnedKeys = new Set<string>();
+    if (images.length > 0) {
+      current.imagesSection.hidden = false;
+      const totalPages = Math.max(1, Math.ceil(images.length / PREVIEW_IMAGES_PER_PAGE));
+      if (current.imagePage >= totalPages) current.imagePage = totalPages - 1;
+      if (current.imagePage < 0) current.imagePage = 0;
+      const start = current.imagePage * PREVIEW_IMAGES_PER_PAGE;
+      const pageImages = images.slice(start, start + PREVIEW_IMAGES_PER_PAGE);
+      const visibleKeys = new Set(pageImages.map((item) => item.key));
+      for (const [key, card] of current.imageCards) {
+        if (!visibleKeys.has(key)) {
+          card.wrap.remove();
+          current.imageCards.delete(key);
+        }
+      }
+      pageImages.forEach((image, index) => {
+        let card = current.imageCards.get(image.key);
+        if (!card) {
+          card = createImageCardNode(current.projection, image.key, "preview");
+          current.imageCards.set(image.key, card);
+        }
+        applyImageVisual(card, image, snapshot, nextPreviewOwnedKeys);
+        card.card.disabled = locked;
+        card.card.setAttribute("aria-label", `查看图片 ${start + index + 1}：${image.fileName}`);
+        card.close.disabled = locked || removingLocks.has(scope);
+        card.close.setAttribute("aria-label", `移除图片 ${start + index + 1}`);
+        const at = current.imagesGrid.children[index];
+        if (at !== card.wrap) current.imagesGrid.insertBefore(card.wrap, at ?? null);
+      });
+      if (totalPages > 1) {
+        current.pager.hidden = false;
+        current.pageLabel.textContent = `第 ${current.imagePage + 1}/${totalPages} 页`;
+        current.prevPage.disabled = current.imagePage <= 0;
+        current.nextPage.disabled = current.imagePage >= totalPages - 1;
+      } else {
+        current.pager.hidden = true;
+      }
+    } else {
+      current.imagesSection.hidden = true;
+      current.pager.hidden = true;
+      for (const card of current.imageCards.values()) card.wrap.remove();
+      current.imageCards.clear();
+    }
+    current.visibleOwnedPreviewKeys = nextPreviewOwnedKeys;
+
+    current.container.hidden = entries.length === 0;
     for (const [id, row] of current.rows) if (!ids.has(id)) { row.element.remove(); current.rows.delete(id); }
     entries.forEach((attachment, index) => {
       const id = attachment.item.id;
@@ -472,10 +803,11 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       row.source.disabled = !hasLocation(binding, id);
       row.source.title = row.source.disabled ? "原文位置不可用" : "定位原文";
       row.status.textContent = unsaved?.kind === "error" ? unsaved.reason : row.source.disabled ? "原文位置不可用" : "";
-      row.edit.disabled = decoded.kind !== "editable" || bindingStatus(binding) !== "ready";
-      row.remove.disabled = bindingStatus(binding) !== "ready";
+      row.edit.disabled = decoded.kind !== "editable" || locked;
+      row.remove.disabled = locked;
       row.edit.setAttribute("aria-label", `编辑引用 ${index + 1}`); row.remove.setAttribute("aria-label", `移除引用 ${index + 1}`);
     });
+    reconcilePreviewPool();
   }
   function openPreview(projection: Projection, mode: Summary["mode"]) {
     if (preview?.projection === projection) {
@@ -483,14 +815,59 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       return;
     }
     closePreview(false);
-    if (!quotesFor(projection.binding).length) return;
+    const scope = scopeOf(projection.binding);
+    const hasQuotes = quotesFor(projection.binding).length > 0;
+    const hasImages = Boolean(imageHost && !forcedNativeFallbackScopes.has(scope) && imagesFor(projection.binding).length > 0);
+    if (!hasQuotes && !hasImages) return;
     const element = document.createElement("div");
     element.setAttribute("data-paseo-quote-preview", ""); element.setAttribute("contenteditable", "true"); element.setAttribute("aria-readonly", "true");
-    element.style.cssText = "position:fixed;z-index:2147483646;width:294px;max-width:calc(100vw - 16px)";
+    element.style.cssText = "position:fixed;z-index:2147483646;width:308px;max-width:calc(100vw - 16px)";
     palette(element, projection.binding.input);
     const shadow = element.attachShadow({ mode: "open" });
-    shadow.innerHTML = `<style>${CSS}</style><section class="preview" contenteditable="false" role="dialog" aria-label="引用注释"><header><span></span><button class="close" aria-label="关闭引用预览">×</button></header><div class="entries"></div><div class="notice" role="status"></div></section>`;
-    preview = { element, projection, mode, rows: new Map(), container: shadow.querySelector<HTMLElement>(".entries")!, heading: shadow.querySelector<HTMLElement>("header span")!, notice: shadow.querySelector<HTMLElement>(".notice")! };
+    shadow.innerHTML = `<style>${CSS}</style><section class="preview" contenteditable="false" role="dialog" aria-label="附件与注释"><header><span></span><button class="close" aria-label="关闭附件预览">×</button></header><div class="preview-body"><div class="preview-images" hidden><div class="preview-img-grid" role="list" aria-label="图片附件"></div><div class="pager" hidden><button type="button" data-action="prev-page">上一页</button><span class="page-label"></span><button type="button" data-action="next-page">下一页</button></div></div><div class="entries"></div></div><div class="notice" role="status"></div></section>`;
+    const imagesSection = shadow.querySelector<HTMLDivElement>(".preview-images")!;
+    const imagesGrid = shadow.querySelector<HTMLDivElement>(".preview-img-grid")!;
+    const pager = shadow.querySelector<HTMLDivElement>(".pager")!;
+    const prevPage = shadow.querySelector<HTMLButtonElement>('[data-action="prev-page"]')!;
+    const nextPage = shadow.querySelector<HTMLButtonElement>('[data-action="next-page"]')!;
+    const pageLabel = shadow.querySelector<HTMLSpanElement>(".page-label")!;
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => requestLayout());
+      resizeObserver.observe(projection.element);
+      resizeObserver.observe(element);
+    }
+    preview = {
+      element,
+      projection,
+      mode,
+      rows: new Map(),
+      imageCards: new Map(),
+      visibleOwnedPreviewKeys: new Set(),
+      imagePage: 0,
+      imagesSection,
+      imagesGrid,
+      pager,
+      prevPage,
+      nextPage,
+      pageLabel,
+      container: shadow.querySelector<HTMLElement>(".entries")!,
+      heading: shadow.querySelector<HTMLElement>("header span")!,
+      notice: shadow.querySelector<HTMLElement>(".notice")!,
+      resizeObserver,
+    };
+    prevPage.addEventListener("click", () => {
+      if (!preview) return;
+      preview.imagePage = Math.max(0, preview.imagePage - 1);
+      updatePreview();
+      requestLayout();
+    });
+    nextPage.addEventListener("click", () => {
+      if (!preview) return;
+      preview.imagePage += 1;
+      updatePreview();
+      requestLayout();
+    });
     shadow.querySelector(".close")?.addEventListener("click", () => closePreview(true));
     element.addEventListener("beforeinput", (event) => { event.preventDefault(); event.stopPropagation(); }, true);
     element.addEventListener("keydown", (event) => {
@@ -501,19 +878,51 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
     updatePreview(); requestLayout();
     if (mode === "pinned") shadow.querySelector<HTMLElement>(".close")?.focus({ preventScroll: true });
   }
-  function visibleCardLimit(projection: Projection): number {
-    const width = projection.element.clientWidth;
-    if (!width || !Number.isFinite(width)) return MAX_VISIBLE_CARDS;
-    return Math.max(1, Math.min(MAX_VISIBLE_CARDS, Math.floor((width - 42) / 140)));
-  }
-  function renderTray(projection: Projection, entries: QuoteAttachment[]) {
-    const limit = visibleCardLimit(projection);
-    const showOverflow = entries.length > limit;
-    const visibleEntries = showOverflow ? entries.slice(0, limit) : entries;
-    const remaining = entries.length - visibleEntries.length;
+  function renderTray(
+    projection: Projection,
+    images: readonly ComposerImageAttachment[],
+    entries: QuoteAttachment[],
+    snapshot: NativeComposerAttachmentSnapshot | null,
+  ) {
     const binding = projection.binding;
+    const scope = scopeOf(binding);
     const locked = bindingStatus(binding) !== "ready";
-    const items = visibleEntries.map((attachment, index) => {
+    const imageRemoveLocked = locked || removingLocks.has(scope);
+    const layoutInfo = computeMixedTrayLayout({
+      containerWidth: projection.element.clientWidth,
+      imageCount: images.length,
+      quoteCount: entries.length,
+    });
+    const visibleImages = images.slice(0, layoutInfo.visibleImages);
+    const visibleEntries = entries.slice(0, layoutInfo.visibleQuotes);
+    const showOverflow = layoutInfo.overflowCount > 0;
+    const nextOwnedKeys = new Set<string>();
+
+    const visibleImageKeys = new Set(visibleImages.map((item) => item.key));
+    for (const [key, existing] of projection.imageCards) {
+      if (!visibleImageKeys.has(key)) {
+        existing.wrap.remove();
+        projection.imageCards.delete(key);
+      }
+    }
+
+    const imageVisualTokens: string[] = [];
+    visibleImages.forEach((image, index) => {
+      let node = projection.imageCards.get(image.key);
+      if (!node) {
+        node = createImageCardNode(projection, image.key, "tray");
+        projection.imageCards.set(image.key, node);
+      }
+      const visualToken = applyImageVisual(node, image, snapshot, nextOwnedKeys);
+      imageVisualTokens.push(`${image.key}:${visualToken}`);
+      node.card.disabled = locked;
+      node.card.setAttribute("aria-label", `查看图片 ${index + 1}：${image.fileName}`);
+      node.close.disabled = imageRemoveLocked;
+      node.close.setAttribute("aria-label", `移除图片 ${index + 1}`);
+    });
+    projection.visibleOwnedPreviewKeys = nextOwnedKeys;
+
+    const quoteItems = visibleEntries.map((attachment, index) => {
       const id = attachment.item.id;
       const comment = commentTextFor(binding, attachment).trim();
       const quoteSummary = summarizeInlineText(quoteTextFor(attachment), 36);
@@ -521,11 +930,22 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       const quoteDisplay = `“${quoteSummary || attachment.item.title}”`;
       return { id, index, comment, commentDisplay, quoteDisplay };
     });
-    const signature = JSON.stringify([limit, locked, entries.length, items.map((item) => [item.id, item.commentDisplay, item.quoteDisplay])]);
+
+    const signature = JSON.stringify([
+      layoutInfo.visibleImages,
+      layoutInfo.visibleQuotes,
+      layoutInfo.overflowCount,
+      locked,
+      imageRemoveLocked,
+      images.length,
+      entries.length,
+      imageVisualTokens,
+      quoteItems.map((item) => [item.id, item.commentDisplay, item.quoteDisplay]),
+    ]);
     if (projection.traySignature === signature) return;
     projection.traySignature = signature;
 
-    const visibleIds = new Set(items.map((item) => item.id));
+    const visibleIds = new Set(quoteItems.map((item) => item.id));
     for (const [id, existing] of projection.cards) {
       if (!visibleIds.has(id)) {
         existing.wrap.remove();
@@ -533,7 +953,7 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       }
     }
 
-    items.forEach((item, index) => {
+    quoteItems.forEach((item, index) => {
       let node = projection.cards.get(item.id);
       if (!node) {
         const wrap = document.createElement("div");
@@ -563,10 +983,10 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
           close.disabled = true;
           if (editor.kind !== "closed" && editor.view.ref.id === item.id) closeEditor(false);
           if (badgeTooltip?.id === item.id) closeBadgeTooltip();
-          const scope = scopeOf(projection.binding);
+          const currentScope = scopeOf(projection.binding);
           void mutateQuotes({ host, binding: projection.binding, change: { kind: "remove", id: item.id }, isCurrent: () => !lifetime.signal.aborted }).then(() => {
             if (lifetime.signal.aborted) return;
-            if (!quotesFor(projection.binding).some((entry) => entry.item.id === item.id)) pending.get(scope)?.delete(item.id);
+            if (!quotesFor(projection.binding).some((entry) => entry.item.id === item.id)) pending.get(currentScope)?.delete(item.id);
             schedule();
           });
         });
@@ -582,58 +1002,95 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       node.card.setAttribute("aria-label", item.comment ? `编辑注释 ${index + 1}：${item.comment}` : `编辑引用 ${index + 1}`);
       node.close.disabled = locked;
       node.close.setAttribute("aria-label", `移除引用 ${index + 1}`);
-
-      const at = projection.tray.children[index];
-      if (at !== node.wrap) projection.tray.insertBefore(node.wrap, at ?? null);
     });
 
+    // Strict left-to-right ordering: all visible images on the left, all visible quotes on the right, +N at the end.
+    const orderedNodes: HTMLElement[] = [];
+    for (const image of visibleImages) {
+      const node = projection.imageCards.get(image.key);
+      if (node) orderedNodes.push(node.wrap);
+    }
+    for (const item of quoteItems) {
+      const node = projection.cards.get(item.id);
+      if (node) orderedNodes.push(node.wrap);
+    }
     if (showOverflow) {
       projection.overflow.hidden = false;
-      const label = `+${remaining}`;
+      const label = `+${layoutInfo.overflowCount}`;
       if (projection.overflow.textContent !== label) projection.overflow.textContent = label;
-      projection.overflow.setAttribute("aria-label", `查看全部 ${entries.length} 条注释`);
-      projection.overflow.title = `查看全部 ${entries.length} 条注释`;
-      if (projection.overflow.parentElement !== projection.tray || projection.tray.lastElementChild !== projection.overflow) {
-        projection.tray.append(projection.overflow);
-      }
+      const overflowDesc =
+        images.length > 0 && entries.length > 0
+          ? `查看全部 ${images.length} 张图片和 ${entries.length} 条注释`
+          : images.length > 0
+            ? `查看全部 ${images.length} 张图片`
+            : `查看全部 ${entries.length} 条注释`;
+      projection.overflow.setAttribute("aria-label", overflowDesc);
+      projection.overflow.title = overflowDesc;
+      orderedNodes.push(projection.overflow);
     } else {
       projection.overflow.hidden = true;
       if (projection.overflow.parentElement === projection.tray) projection.overflow.remove();
     }
+
+    orderedNodes.forEach((node, index) => {
+      const at = projection.tray.children[index];
+      if (at !== node) projection.tray.insertBefore(node, at ?? null);
+    });
   }
-  const concealNativePills = (projection: Projection, entries: QuoteAttachment[]) => {
+  const concealNativePills = (
+    projection: Projection,
+    draftImages: readonly ComposerImageAttachment[],
+    entries: QuoteAttachment[],
+    snapshot: NativeComposerAttachmentSnapshot | null,
+    imageTakeoverReady: boolean,
+  ) => {
     const root = projection.binding.input.closest('[data-testid="message-input-root"]');
     if (!root) return;
-    const draft = host?.read(scopeOf(projection.binding));
-    const totalAttachments = draft?.attachments?.length ?? 0;
-    const hasNonQuotePill = Boolean(
-      root.querySelector(
-        '[data-testid$="-attachment-pill"]:not([data-testid="composer-plugin-resource-attachment-pill"]),[data-testid="composer-pending-file-attachment"]',
-      ),
-    );
-    const quoteOnlyDraft = entries.length > 0 && entries.length === totalAttachments && !hasNonQuotePill;
-    if (quoteOnlyDraft) {
-      for (const tray of root.querySelectorAll('[data-testid="composer-attachment-tray"]')) {
-        if (tray instanceof HTMLElement) hidden.add(tray);
-      }
+    const scope = scopeOf(projection.binding);
+    const decision = evaluateNativeTrayConcealment({
+      snapshot,
+      draftImages,
+      quotes: entries,
+      hasImageHost: Boolean(imageHost),
+      imageTakeoverReady,
+      forcedNativeFallback: forcedNativeFallbackScopes.has(scope),
+    });
+    if (decision.mode === "hide-tray" || decision.mode === "hide-chips") {
+      for (const target of decision.targets) hidden.add(target);
       return;
     }
 
-    const pills = Array.from(root.querySelectorAll('[data-testid="composer-plugin-resource-attachment-pill"]'));
+    // Legacy fallback (only when modern CompactAttachments host is absent):
+    // Hide only confirmed non-measurement quote pills; climb only through exclusive single-child wrappers,
+    // stopping immediately at shared rows, pending attachments, unknown siblings, or measurement rows.
+    if (entries.length === 0) return;
+    const pills = Array.from(root.querySelectorAll('[data-testid="composer-plugin-resource-attachment-pill"]'))
+      .filter((pill) => !pill.closest('[aria-hidden="true"]'));
     for (const entry of entries) {
       const matching = pills.filter((pill) => pill.textContent?.includes(entry.item.identifier));
       if (matching.length !== 1 || !(matching[0] instanceof HTMLElement)) continue;
       const pill = matching[0];
       const tray = pill.closest('[data-testid="composer-attachment-tray"]');
       if (!tray) continue;
-      let frame = pill;
-      while (frame.parentElement && frame.parentElement !== tray) frame = frame.parentElement;
-      const count = frame.querySelectorAll('[data-testid$="-attachment-pill"]').length
-        + Number(frame.matches('[data-testid$="-attachment-pill"]'));
-      if (frame.parentElement === tray && count === 1) hidden.add(frame);
+      let target: HTMLElement = pill;
+      while (target.parentElement && target.parentElement !== tray) {
+        const parent = target.parentElement;
+        if (parent.getAttribute("aria-hidden") === "true" || parent.children.length !== 1) break;
+        const hasExtraText = Array.from(parent.childNodes).some(
+          (node) => node !== target && node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()),
+        );
+        if (hasExtraText) break;
+        target = parent;
+      }
+      hidden.add(target);
     }
     for (const tray of root.querySelectorAll('[data-testid="composer-attachment-tray"]')) {
-      if (tray instanceof HTMLElement && tray.children.length > 0 && Array.from(tray.children).every((child) => child instanceof HTMLElement && hidden.has(child))) hidden.add(tray);
+      if (!(tray instanceof HTMLElement) || tray.children.length === 0) continue;
+      const allDirectHidden = Array.from(tray.children).every((child) => child instanceof HTMLElement && hidden.has(child));
+      const hasExtraTrayText = Array.from(tray.childNodes).some(
+        (node) => node.nodeType === Node.TEXT_NODE && Boolean(node.textContent?.trim()),
+      );
+      if (allDirectHidden && !hasExtraTrayText) hidden.add(tray);
     }
   };
   function paneBounds(binding: DraftBinding) {
@@ -665,7 +1122,6 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
           row.source.disabled = !hasLocation(preview.projection.binding, id);
           row.source.title = row.source.disabled ? "原文位置不可用" : "定位原文";
         }
-        active = true;
       }
     }
     if (badgeTooltip) {
@@ -783,6 +1239,7 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
     }
     const previousHidden = new Set(hidden); hidden.clear();
     const active = new Set<HTMLElement>();
+    const activeScopes = new Set<string>();
     for (const input of document.querySelectorAll(COMPOSER_INPUT_SELECTOR)) {
       if (!isComposerInput(input) || !input.getClientRects().length) continue;
       const pane = input.closest('[data-testid^="workspace-pane-"]');
@@ -794,7 +1251,21 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       const binding = bindComposer(input, transcripts[0], agentId);
       if (!binding || binding.hostId !== options.owner.hostId) continue;
       try { if (!host.hasAgent(binding.hostId, binding.agentId)) continue; } catch { continue; }
-      const entries = quotesFor(binding), scope = scopeOf(binding);
+      const scope = scopeOf(binding);
+      activeScopes.add(scope);
+      const draft = host.read(scope);
+      const entries = readQuotes(draft);
+      const draftImages = readDraftImages(draft);
+      const currentLock = removingLocks.get(scope);
+      if (currentLock && !draftImages.some((item) => item.key === currentLock.targetKey)) {
+        releaseScopeRemoveLock(scope);
+      }
+      const attachmentSig = JSON.stringify((draft?.attachments ?? []).map((item, idx) => draftAttachmentIdentity(item) ?? `unknown:${idx}`));
+      const previousSig = lastScopeAttachmentSignature.get(scope);
+      if (previousSig !== undefined && previousSig !== attachmentSig) {
+        forcedNativeFallbackScopes.delete(scope);
+      }
+      lastScopeAttachmentSignature.set(scope, attachmentSig);
       const retained = new Set(entries.map((entry) => entry.item.id));
       if (editor.kind === "create" && editor.phase.kind === "adding" && editor.view.scope === scope) retained.add(editor.view.ref.id);
       sources.retain(scope, retained);
@@ -802,14 +1273,19 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       if (editor.kind !== "closed" && editor.view.scope === scope && !retained.has(editor.view.ref.id)
         && (editor.kind === "create" ? editor.phase.kind === "ready"
           : editor.phase.kind === "idle" || editor.phase.command.kind !== "delete")) closeEditor(false);
-      if (!entries.length || !binding.card) continue;
+      // Fast-path short-circuit before touching any React Fiber when draft has neither quotes nor images.
+      if (!entries.length && !draftImages.length) continue;
+      if (!binding.card) continue;
+      const imageTakeoverReady = Boolean(imageHost && !forcedNativeFallbackScopes.has(scope));
+      const handledImages = imageTakeoverReady ? draftImages : [];
+      if (!entries.length && !handledImages.length) continue;
       active.add(input);
       let projection = projections.get(input);
       if (!projection) {
         const element = document.createElement("div"); element.setAttribute("data-paseo-quote-chip", "");
         element.style.cssText = "display:block;width:100%;flex-shrink:0;padding:8px 10px 2px;position:relative;box-sizing:border-box";
         const shadow = element.attachShadow({ mode: "open" });
-        shadow.innerHTML = `<style>${CSS}</style><div class="tray" role="list" aria-label="引用注释"></div>`;
+        shadow.innerHTML = `<style>${CSS}</style><div class="tray" role="list" aria-label="附件与注释"></div>`;
         const tray = shadow.querySelector<HTMLDivElement>(".tray")!;
         const overflow = document.createElement("button");
         overflow.type = "button";
@@ -817,7 +1293,18 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
         overflow.hidden = true;
         overflow.setAttribute("aria-haspopup", "dialog");
         overflow.setAttribute("aria-expanded", "false");
-        projection = { binding, element, tray, overflow, cards: new Map(), traySignature: "" };
+        projection = {
+          binding,
+          element,
+          tray,
+          overflow,
+          cards: new Map(),
+          imageCards: new Map(),
+          visibleOwnedPreviewKeys: new Set(),
+          trayObserver: null,
+          observedTray: null,
+          traySignature: "",
+        };
         const created = projection;
         overflow.addEventListener("click", () => {
           if (preview?.projection === created && preview.mode === "pinned") closePreview(false);
@@ -830,8 +1317,11 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
       if (projection.element.parentElement !== binding.card) binding.card.prepend(projection.element);
       palette(projection.element, input);
       for (const decoration of decorations.get(projection)?.values() ?? []) palette(decoration.element, input);
-      renderTray(projection, entries);
-      if (projection.element.isConnected) concealNativePills(projection, entries);
+      const root = input.closest<HTMLElement>('[data-testid="message-input-root"]');
+      ensureTrayObserver(projection, root);
+      const snapshot = imageHost && root ? inspectNativeComposerAttachments(root, imageHost) : null;
+      renderTray(projection, handledImages, entries, snapshot);
+      if (projection.element.isConnected) concealNativePills(projection, draftImages, entries, snapshot, imageTakeoverReady);
     }
     for (const [input, projection] of projections) if (!active.has(input)) {
       if (preview?.projection === projection) {
@@ -839,13 +1329,22 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
         if (replacement) preview.projection = replacement; else closePreview(false);
       }
       if (badgeTooltip?.projection === projection) closeBadgeTooltip();
+      detachTrayObserver(projection);
+      projection.visibleOwnedPreviewKeys.clear();
       projection.element.remove(); projections.delete(input);
       for (const decoration of decorations.get(projection)?.values() ?? []) decoration.element.remove();
       decorations.delete(projection);
     }
+    for (const scope of Array.from(lastScopeAttachmentSignature.keys())) {
+      if (!activeScopes.has(scope)) {
+        lastScopeAttachmentSignature.delete(scope);
+        forcedNativeFallbackScopes.delete(scope);
+        releaseScopeRemoveLock(scope);
+      }
+    }
     for (const element of previousHidden) if (!hidden.has(element) && element.getAttribute("data-paseo-quote-hidden") === marker) element.removeAttribute("data-paseo-quote-hidden");
     for (const element of hidden) if (element.getAttribute("data-paseo-quote-hidden") !== marker) element.setAttribute("data-paseo-quote-hidden", marker);
-    updatePreview(); requestLayout();
+    updatePreview(); reconcilePreviewPool(); requestLayout();
   }
   function schedule() { if (!scheduled && !lifetime.signal.aborted) { scheduled = true; queueMicrotask(sync); } }
   const observer = new MutationObserver((records) => {
@@ -869,6 +1368,21 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
     if (lifetime.signal.aborted) return { kind: "unavailable", reason: "引用插件已关闭。" };
     host = discovered; unsubscribe = host.subscribe(schedule); schedule(); return { kind: "ready", host: discovered };
   }).catch((cause: unknown): Capability => ({ kind: "unavailable", reason: reason(cause) }));
+  void (options.discoverImages ?? discoverComposerImageHost)(lifetime.signal).then((discovered) => {
+    if (lifetime.signal.aborted) return;
+    imageHost = discovered;
+    if (discovered.resolvePreviewUrl) {
+      previewPool = new PreviewUrlPool({
+        resolvePreviewUrl: discovered.resolvePreviewUrl,
+        releasePreviewUrl: discovered.releasePreviewUrl,
+        onChange: schedule,
+        onRelease: onOwnedPreviewReleased,
+      });
+    }
+    schedule();
+  }).catch(() => {
+    // Gracefully fall back to Plan A when host composer image contract is unavailable.
+  });
   const externalAdds = new WeakMap<ExternalOffer, { recipient: StoreBinding; promise: Promise<AddResult> }>();
   function addPrepared(binding: DraftBinding, attachment: QuoteAttachment, prepare: () => Promise<QuoteAttachment>, input: { annotationKind: Promise<AnnotationKind>; openComment: boolean; focusComposer: boolean; valid: () => boolean; remember: (scope: string) => void }): Promise<AddResult> {
     const ref: QuoteRef = { id: attachment.item.id, binding };
@@ -959,13 +1473,20 @@ export function installQuoteComposer(options: { owner: InstallationOwner; discov
     dispose() {
       lifetime.abort(); unsubscribe(); observer.disconnect(); for (const cleanup of sourceObservers) cleanup(); sourceHost?.dispose();
       window.cancelAnimationFrame(frame);
+      for (const lock of removingLocks.values()) window.clearTimeout(lock.timer);
+      removingLocks.clear(); forcedNativeFallbackScopes.clear(); lastScopeAttachmentSignature.clear();
       document.removeEventListener("pointerdown", outside, true); window.removeEventListener("resize", viewport); window.removeEventListener("scroll", requestLayout, true);
       closeEditor(false); closePreview(false); closeBadgeTooltip();
       for (const session of deferredEdits) session.view.element.remove();
       deferredEdits.clear();
-      for (const projection of projections.values()) projection.element.remove();
+      for (const projection of projections.values()) {
+        detachTrayObserver(projection);
+        projection.visibleOwnedPreviewKeys.clear();
+        projection.element.remove();
+      }
       for (const markers of decorations.values()) for (const decoration of markers.values()) decoration.element.remove();
       projections.clear(); decorations.clear(); sources.dispose(); pending.clear();
+      previewPool?.dispose(); previewPool = null; imageHost = null;
       for (const element of hidden) if (element.getAttribute("data-paseo-quote-hidden") === marker) element.removeAttribute("data-paseo-quote-hidden");
       hidden.clear(); styles.remove();
     },

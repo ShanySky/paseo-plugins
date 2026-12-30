@@ -200,7 +200,13 @@ export function installSentQuotes(options: { owner: InstallationOwner; paseo?: P
     if (!quotes.length || new Set(quotes.map((quote) => quote.id)).size !== quotes.length) return;
     if (capability.kind === "compact") {
       const compactHosts: HTMLElement[] = [];
-      const compactStack: { node: unknown; inCompact: boolean }[] = [{ node: owner.child, inCompact: false }];
+      const visibleQuoteChips = new Map<string, HTMLElement[]>();
+      const expectedQuoteChipByKey = new Map<string, string>(
+        quotes.map((quote) => [`text:${quote.index}`, quote.identifier]),
+      );
+      const compactStack: { node: unknown; inCompact: boolean; chipKey: string | null }[] = [
+        { node: owner.child, inCompact: false, chipKey: null },
+      ];
       const descendants = new Set<unknown>();
       while (compactStack.length) {
         const entry = compactStack.pop()!;
@@ -212,33 +218,85 @@ export function installSentQuotes(options: { owner: InstallationOwner; paseo?: P
         if (node.tag === 4) continue;
         if ((node.tag === 22 || node.tag === 23) && node.memoizedState !== null) continue;
         const inCompact = entry.inCompact || node.elementType === capability.compact;
+        let chipKey = entry.chipKey;
+        if (inCompact && capability.chip && node.elementType === capability.chip) {
+          const chipProps = z.object({
+            hidden: z.boolean().optional(),
+            entry: z.object({ key: z.string(), type: z.string().optional() }).passthrough(),
+          }).safeParse(node.memoizedProps);
+          if (chipProps.success && chipProps.data.hidden === true) continue;
+          if (chipProps.success && chipProps.data.hidden !== true) {
+            const expectedIdentifier = expectedQuoteChipByKey.get(chipProps.data.entry.key);
+            if (expectedIdentifier && chipProps.data.entry.type === expectedIdentifier) {
+              chipKey = chipProps.data.entry.key;
+            }
+          }
+        }
         if (inCompact && isElement(node.stateNode)) {
-          compactHosts.push(node.stateNode);
+          if (chipKey) {
+            const list = visibleQuoteChips.get(chipKey) ?? [];
+            list.push(node.stateNode);
+            visibleQuoteChips.set(chipKey, list);
+            continue;
+          }
+          if (compactHosts.every((host) => !host.contains(node.stateNode as HTMLElement))) {
+            compactHosts.push(node.stateNode);
+          }
+          // Continue descending inside compact hosts when mixed attachments may contain visible quote chips.
+          if (props.images.length > 0 || quotes.length !== props.attachments.length) {
+            if (node.child !== null) compactStack.push({ node: node.child, inCompact, chipKey });
+          }
           continue;
         }
-        if (node.child !== null) compactStack.push({ node: node.child, inCompact });
+        if (node.child !== null) compactStack.push({ node: node.child, inCompact, chipKey });
       }
       if (!compactHosts.length || compactHosts.some((host) => !native.contains(host) || relinquished.has(host))) return;
       const quoteOnlyAttachments = props.images.length === 0 && quotes.length === props.attachments.length;
-      const hideTargets = quoteOnlyAttachments
-        ? compactHosts.map((host) => {
-            const parent = host.parentElement;
-            if (
-              parent &&
-              parent !== native &&
-              native.contains(parent) &&
-              parent.children.length === 1 &&
-              !parent.querySelector('[data-message-text],img,video,audio,canvas') &&
-              !relinquished.has(parent)
-            ) {
-              return parent;
-            }
-            return host;
-          })
-        : [];
-      const rootOnly = !props.message.trim() && quoteOnlyAttachments &&
-        !native.querySelector('a[href],img,video,audio,canvas,[data-message-text],[data-testid="user-message-trailing-row"]');
-      const labelText = native.querySelector<HTMLElement>("[data-message-text]") ?? compactHosts[0]!;
+      const messageTextSelector = "[data-message-text],[data-prompt-text]";
+      const protectedContentSelector = `${messageTextSelector},img,video,audio,canvas,[data-testid="user-message-trailing-row"],[data-testid="user-message-timestamp"]`;
+      const hasMessageText = Boolean(props.message.trim());
+      let hideTargets: HTMLElement[] = [];
+      if (quoteOnlyAttachments) {
+        const seenTargets = new Set<HTMLElement>();
+        for (const host of compactHosts) {
+          let target = host;
+          let parent = target.parentElement;
+          while (
+            parent &&
+            parent !== native &&
+            native.contains(parent) &&
+            parent.children.length === 1 &&
+            !parent.querySelector(protectedContentSelector) &&
+            !relinquished.has(parent)
+          ) {
+            target = parent;
+            // Only climb past the single attachment wrapper into the enclosing empty bubble when there is no message text.
+            if (hasMessageText) break;
+            parent = target.parentElement;
+          }
+          if (!seenTargets.has(target)) {
+            seenTargets.add(target);
+            hideTargets.push(target);
+          }
+        }
+      } else if (capability.chip) {
+        const matchedChips: HTMLElement[] = [];
+        let allMatchedUniquely = true;
+        for (const key of expectedQuoteChipByKey.keys()) {
+          const nodes = visibleQuoteChips.get(key) ?? [];
+          if (nodes.length !== 1 || !native.contains(nodes[0]!) || relinquished.has(nodes[0]!)) {
+            allMatchedUniquely = false;
+            break;
+          }
+          matchedChips.push(nodes[0]!);
+        }
+        if (allMatchedUniquely && matchedChips.length === expectedQuoteChipByKey.size) {
+          hideTargets = matchedChips;
+        }
+      }
+      const rootOnly = !hasMessageText && quoteOnlyAttachments &&
+        !native.querySelector(`a[href],img,video,audio,canvas,${messageTextSelector},[data-testid="user-message-trailing-row"]`);
+      const labelText = native.querySelector<HTMLElement>(messageTextSelector) ?? compactHosts[0]!;
       if (root.current !== current) return;
       return {
         serverId: props.serverId,
@@ -255,7 +313,7 @@ export function installSentQuotes(options: { owner: InstallationOwner; paseo?: P
         quotes: quotes.map(({ id, title, text }) => ({ id, title, text })),
         frames: hideTargets,
         rootOnly,
-        content: JSON.stringify([props.serverId, props.agentId, props.message, props.images, props.attachments, rootOnly]),
+        content: JSON.stringify([props.serverId, props.agentId, props.message, props.images, props.attachments, rootOnly, hideTargets.length]),
       };
     }
 
@@ -740,7 +798,7 @@ export function installSentQuotes(options: { owner: InstallationOwner; paseo?: P
           timelineDecorations.delete(candidate);
         }
         let currentDec = timelineDecorations.get(candidate);
-        const paletteAnchor = candidate.querySelector<HTMLElement>("[data-message-text],span,p") ?? candidate;
+        const paletteAnchor = candidate.querySelector<HTMLElement>("[data-message-text],[data-prompt-text],span,p") ?? candidate;
         if (!currentDec) {
           currentDec = createTimelineDecoration(candidate, candidate, quotes, signature);
           annotationPalette(currentDec.element, paletteAnchor, scroll);
@@ -812,8 +870,33 @@ export function installSentQuotes(options: { owner: InstallationOwner; paseo?: P
     scheduled = true; queueMicrotask(reconcile);
   }
   const owned = (node: Node) => isElement(node) && (node.hasAttribute(OWNED) || !!node.closest(`[${OWNED}]`));
+  const NON_USER_STREAM_SELECTOR = '[data-testid="assistant-message"],[data-testid^="tool-"],[data-testid="reasoning-block"]';
+  const relevantNode = (node: Node): boolean => {
+    if (!isElement(node)) return false;
+    if (owned(node)) return false;
+    if (node.matches(`${NATIVE},[data-message-id],[data-history-row-id],[data-testid="agent-chat-scroll"]`)) return true;
+    return Boolean(node.querySelector(`${NATIVE},[data-message-id],[data-history-row-id]`));
+  };
+  const isIrrelevantStreamTarget = (target: Node): boolean => {
+    const element = isElement(target) ? target : target.parentElement;
+    if (!element) return true;
+    if (owned(element)) return true;
+    const streamContainer = element.closest(NON_USER_STREAM_SELECTOR);
+    if (!streamContainer) return false;
+    return !element.closest(NATIVE);
+  };
   const observer = new view.MutationObserver((changes) => {
-    if (changes.some((change) => !owned(change.target) && !(change.type === "childList" && [...change.addedNodes, ...change.removedNodes].every(owned)))) schedule();
+    if (changes.some((change) => {
+      if (owned(change.target)) return false;
+      if (change.type === "childList") {
+        const nodes = [...change.addedNodes, ...change.removedNodes];
+        if (nodes.length > 0 && nodes.every(owned)) return false;
+        if (isIrrelevantStreamTarget(change.target)) return nodes.some(relevantNode);
+        return true;
+      }
+      if (isIrrelevantStreamTarget(change.target)) return false;
+      return true;
+    })) schedule();
   });
   observer.observe(doc.documentElement, { childList: true, subtree: true, attributes: true,
     attributeFilter: ["class", "style", "hidden", "aria-hidden", "aria-busy", "data-message-id", "data-history-row-id", "data-testid", HIDDEN] });

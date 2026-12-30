@@ -404,12 +404,15 @@ test("0.23.0 readComposerInputText preserves single LF across <p>, ignores brows
       assert.equal(savedDraft?.text, '第一行 @"src/abc.ts" 结束\n\n第三行');
       assert.equal(readQuotes(savedDraft).length, 1);
 
+      const nativeTray = wrapper.querySelector<HTMLElement>('[data-testid="composer-attachment-tray"]')!;
+      if (outcome.kind === "committed") {
+        nativeTray.innerHTML = `<div data-testid="composer-plugin-resource-attachment-pill">quote-${outcome.ref.id}</div>`;
+      }
       await settle();
       const chipHost = wrapper.querySelector<HTMLElement>("[data-paseo-quote-chip]");
       assert.ok(chipHost, "horizontal quote card tray must mount inside composer card for [data-prompt-editor]");
       assert.equal(chipHost.shadowRoot?.querySelectorAll(".card").length, 1);
-      const nativeTray = wrapper.querySelector<HTMLElement>('[data-testid="composer-attachment-tray"]');
-      assert.ok(nativeTray?.hasAttribute("data-paseo-quote-hidden"), "quote-only native attachment tray must stay concealed");
+      assert.ok(nativeTray.hasAttribute("data-paseo-quote-hidden"), "confirmed quote-only native attachment tray must stay concealed");
     } finally {
       composer.dispose();
     }

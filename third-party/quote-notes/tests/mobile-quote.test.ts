@@ -213,14 +213,58 @@ test("contribute skips full-workspace side-chat header buttons on ios/android wh
   };
 
   for (const mobileOs of ["android", "ios"] as const) {
-    const res = await runCase(mobileOs);
-    assert.equal(res.workspaceListCalls, 0, `${mobileOs} must not query workspaces.list on startup`);
-    assert.deepEqual(res.headerButtonWorkspaces, [], `${mobileOs} must not mount per-workspace header buttons`);
-    assert.ok(res.panels.includes("side-chat"));
-    assert.ok(res.panels.includes("mobile-quote"));
-    assert.ok(res.slashCommands.includes("quote"));
-    assert.ok(res.commandItems.includes("open-mobile-quote"));
-    assert.ok(res.composerPills.includes("mobile-quote-pill"));
+    let domReads = 0;
+    let observerInstantiations = 0;
+    let fetchCalls = 0;
+    let requireModuleCalls = 0;
+    const prevDoc = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const prevObserver = Reflect.get(globalThis, "MutationObserver");
+    const prevFetch = globalThis.fetch;
+    const prevRequire = Reflect.get(globalThis, "__r");
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      get() {
+        domReads += 1;
+        return undefined;
+      },
+    });
+    Reflect.set(globalThis, "MutationObserver", class {
+      constructor() {
+        observerInstantiations += 1;
+      }
+      observe() {}
+      disconnect() {}
+    });
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      throw new Error("mobile must not fetch host bundle");
+    }) as typeof fetch;
+    Reflect.set(globalThis, "__r", () => {
+      requireModuleCalls += 1;
+      return {};
+    });
+    try {
+      const res = await runCase(mobileOs);
+      assert.equal(res.workspaceListCalls, 0, `${mobileOs} must not query workspaces.list on startup`);
+      assert.deepEqual(res.headerButtonWorkspaces, [], `${mobileOs} must not mount per-workspace header buttons`);
+      assert.equal(domReads, 0, `${mobileOs} must not touch document`);
+      assert.equal(observerInstantiations, 0, `${mobileOs} must not instantiate MutationObserver`);
+      assert.equal(fetchCalls, 0, `${mobileOs} must not fetch host bundle or preview services`);
+      assert.equal(requireModuleCalls, 0, `${mobileOs} must not invoke host __r module loader`);
+      assert.ok(res.panels.includes("side-chat"));
+      assert.ok(res.panels.includes("mobile-quote"));
+      assert.ok(res.slashCommands.includes("quote"));
+      assert.ok(res.commandItems.includes("open-mobile-quote"));
+      assert.ok(res.composerPills.includes("mobile-quote-pill"));
+    } finally {
+      if (prevDoc) Object.defineProperty(globalThis, "document", prevDoc);
+      else Reflect.deleteProperty(globalThis, "document");
+      if (prevObserver === undefined) Reflect.deleteProperty(globalThis, "MutationObserver");
+      else Reflect.set(globalThis, "MutationObserver", prevObserver);
+      globalThis.fetch = prevFetch;
+      if (prevRequire === undefined) Reflect.deleteProperty(globalThis, "__r");
+      else Reflect.set(globalThis, "__r", prevRequire);
+    }
   }
 
   const webRes = await runCase("web");
