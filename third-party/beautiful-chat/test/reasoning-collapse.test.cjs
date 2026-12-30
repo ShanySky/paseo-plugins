@@ -176,7 +176,9 @@ function createHarness({
         id === "./reasoning-collapse" ||
         id === "./components/reasoning-trace" ||
         id === "./components/selection" ||
-        id === "./selection"
+        id === "./selection" ||
+        id === "./collapse-footer" ||
+        id === "../settings-i18n"
       ) {
         return load(resolve(dirname(filename), id));
       }

@@ -7,6 +7,7 @@ import { CopyFallbackDialog, copyTouchTarget, useCopyText } from "./copy-feedbac
 import { frosted } from "./frosted";
 import { glowing } from "./glow";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { useElapsedLabel } from "./hourglass";
 import { Pop, Rotate } from "./motion";
 import { PulseDot } from "./pulse-dot";
@@ -388,6 +389,19 @@ function EvalStepCard({
 
           {step.error ? (
             <EvalErrorBox error={step.error} tokens={tokens} styles={styles} />
+          ) : null}
+
+          {multiStep &&
+          (Boolean(step.code) ||
+            Boolean(step.logs && step.logs.length > 0) ||
+            Boolean(displayOutput) ||
+            Boolean(step.error)) ? (
+            <CollapseFooter
+              tokens={tokens}
+              onCollapse={onToggle}
+              accessibilityLabel={`Collapse step ${index + 1}`}
+              compact
+            />
           ) : null}
         </View>
       ) : null}

@@ -4,6 +4,7 @@ import type { TextStyle, ViewStyle } from "react-native";
 
 const selectableOnWeb = Platform.OS === "web";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { frosted } from "./frosted";
 import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
@@ -1034,7 +1035,7 @@ export function ToolCallout({
           )}
           {data.tool === "hub" && data.hub && <HubCallout data={data.hub} tokens={tokens} />}
           {data.tool === "paseo" && data.paseo && (
-            <PaseoToolCallout data={data.paseo} tokens={tokens} />
+            <PaseoToolCallout data={data.paseo} tokens={tokens} nested />
           )}
           {data.tool === "advisor" && data.advisor && (
             <AdvisorCallout data={data.advisor} tokens={tokens} />
@@ -1098,6 +1099,12 @@ export function ToolCallout({
               )}
             </View>
           )}
+
+          <CollapseFooter
+            tokens={tokens}
+            onCollapse={() => setChosen(false)}
+            accessibilityLabel="Collapse tool details"
+          />
         </View>
       )}
     </View>
@@ -1199,6 +1206,14 @@ function SubagentBatch({
           <Text selectable={selectableOnWeb || contextOpen} style={styles.contextBody} numberOfLines={contextOpen ? undefined : 2}>
             {batch.context}
           </Text>
+          {contextOpen ? (
+            <CollapseFooter
+              tokens={tokens}
+              onCollapse={() => setContextOpen(false)}
+              accessibilityLabel="Collapse shared context"
+              compact
+            />
+          ) : null}
         </View>
       ) : null}
 

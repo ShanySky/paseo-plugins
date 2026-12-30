@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { frosted } from "./frosted";
 import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
@@ -24,10 +25,22 @@ interface PaseoToolCalloutProps {
   data: PaseoToolData;
   tokens: ExtendedThemeTokens;
   defaultExpanded?: boolean;
+  nested?: boolean;
 }
 
-export function PaseoToolCallout({ data, tokens, defaultExpanded = true }: PaseoToolCalloutProps) {
+export function PaseoToolCallout({
+  data,
+  tokens,
+  defaultExpanded = true,
+  nested = false,
+}: PaseoToolCalloutProps) {
   const [expanded, setExpanded] = useState(defaultExpanded);
+  const hasBodyContent = Boolean(
+    (data.tool === "create_agent" && data.createAgent) ||
+      (data.tool === "list_providers" && data.providers) ||
+      (data.tool === "list_models" && data.models) ||
+      (data.tool === "get_agent_activity" && data.activity),
+  );
 
   const styles = useMemo(
     () =>
@@ -133,7 +146,7 @@ export function PaseoToolCallout({ data, tokens, defaultExpanded = true }: Paseo
         </View>
       </Pressable>
 
-      {expanded && (
+      {expanded && hasBodyContent && (
         <View style={styles.body}>
           {data.tool === "create_agent" && data.createAgent && (
             <CreateAgentView data={data.createAgent} tokens={tokens} />
@@ -147,6 +160,12 @@ export function PaseoToolCallout({ data, tokens, defaultExpanded = true }: Paseo
           {data.tool === "get_agent_activity" && data.activity && (
             <GetActivityView data={data.activity} tokens={tokens} />
           )}
+          <CollapseFooter
+            tokens={tokens}
+            onCollapse={() => setExpanded(false)}
+            accessibilityLabel={nested ? "Collapse Paseo tool details" : "Collapse Paseo tool card"}
+            compact={nested}
+          />
         </View>
       )}
     </View>

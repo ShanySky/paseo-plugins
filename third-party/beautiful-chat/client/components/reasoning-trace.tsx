@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { Platform, View, Text, Pressable, StyleSheet, Animated } from "react-native";
 import { Glyph } from "./glyph";
+import { CollapseFooter, useCollapseLabel } from "./collapse-footer";
 import { frosted } from "./frosted";
 import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
@@ -28,6 +29,7 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
   const isExpanded = chosen ?? defaultExpanded;
   const compactCollapsed = !isWeb && !isExpanded;
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
+  const collapseLabel = useCollapseLabel();
 
   const toggleExpanded = useCallback(() => {
     setChosen((current) => !(current ?? defaultExpanded));
@@ -440,13 +442,23 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
                   </Text>
 
                   {step.codeSnippet && isDetailOpen && (
-                    <SyntaxHighlightBlock
-                      code={step.codeSnippet.code}
-                      language={step.codeSnippet.language}
-                      filename={step.codeSnippet.filename}
-                      tokens={tokens}
-                      compact
-                    />
+                    <>
+                      <SyntaxHighlightBlock
+                        code={step.codeSnippet.code}
+                        language={step.codeSnippet.language}
+                        filename={step.codeSnippet.filename}
+                        tokens={tokens}
+                        compact
+                      />
+                      {!isStepActive && activeStepId === step.id ? (
+                        <CollapseFooter
+                          tokens={tokens}
+                          onCollapse={() => setActiveStepId(null)}
+                          accessibilityLabel="Collapse step code"
+                          compact
+                        />
+                      ) : null}
+                    </>
                   )}
                 </View>
               );
@@ -469,7 +481,7 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
                   pressed && styles.collapseButtonPressed,
                 ]}
               >
-                <Text style={styles.collapseButtonText}>Collapse</Text>
+                <Text style={styles.collapseButtonText}>{collapseLabel}</Text>
                 <Glyph name="ChevronUp" size={13} color={tokens.foregroundMuted} />
               </Pressable>
             ) : null}

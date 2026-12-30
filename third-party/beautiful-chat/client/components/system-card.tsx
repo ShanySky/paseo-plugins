@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { frosted } from "./frosted";
 import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
@@ -166,6 +167,12 @@ export function SystemCard({ envelope, tokens }: SystemCardProps): React.ReactEl
               compact
             />
           )}
+          <CollapseFooter
+            tokens={tokens}
+            onCollapse={() => setExpanded(false)}
+            accessibilityLabel="Collapse system card"
+            compact
+          />
         </View>
       ) : null}
     </View>

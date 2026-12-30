@@ -5,6 +5,7 @@ import { Breathe } from "./breathe";
 import { frosted } from "./frosted";
 import { glowing } from "./glow";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { HourglassSandVisual, useElapsedLabel } from "./hourglass";
 import { Rotate } from "./motion";
 import { PulseDot } from "./pulse-dot";
@@ -328,9 +329,17 @@ export function WaitCallout({ data, running, tokens, startedAt }: WaitCalloutPro
             <Text style={styles.noticeLabel}>system notice</Text>
           </Pressable>
           {noticeOpen ? (
-            <Text selectable style={styles.noticeBody}>
-              {data.notice}
-            </Text>
+            <>
+              <Text selectable style={styles.noticeBody}>
+                {data.notice}
+              </Text>
+              <CollapseFooter
+                tokens={tokens}
+                onCollapse={() => setNoticeOpen(false)}
+                accessibilityLabel="Collapse system notice"
+                compact
+              />
+            </>
           ) : null}
         </View>
       ) : null}

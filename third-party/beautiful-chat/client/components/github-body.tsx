@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, Pressable, StyleSheet } from "react-native";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { radius } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
 import { SyntaxHighlightBlock, renderTerminalOutput } from "./syntax-highlight";
@@ -185,7 +186,15 @@ export function GitHubBody({ data, tokens, running }: GitHubBodyProps) {
             <Text style={styles.toggleLabel}>request</Text>
           </Pressable>
           {showRequest ? (
-            <SyntaxHighlightBlock code={data.request} language="json" tokens={tokens} compact />
+            <>
+              <SyntaxHighlightBlock code={data.request} language="json" tokens={tokens} compact />
+              <CollapseFooter
+                tokens={tokens}
+                onCollapse={() => setShowRequest(false)}
+                accessibilityLabel="Collapse GitHub request"
+                compact
+              />
+            </>
           ) : null}
         </View>
       ) : null}

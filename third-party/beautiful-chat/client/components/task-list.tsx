@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { View, Text, Pressable, StyleSheet, Animated } from "react-native";
 import { Glyph } from "./glyph";
+import { CollapseFooter } from "./collapse-footer";
 import { frosted } from "./frosted";
 import { surfaceProps } from "./view-props";
 import { glowing } from "./glow";
@@ -392,6 +393,12 @@ export function TaskList({ data, tokens, onToggleTask }: TaskListProps) {
                       <Text selectable style={styles.blockedReasonText}>
                         Reason: {task.blockerReason}
                       </Text>
+                      <CollapseFooter
+                        tokens={tokens}
+                        onCollapse={() => setExpandedBlockedId(null)}
+                        accessibilityLabel="Collapse blocker reason"
+                        compact
+                      />
                     </View>
                   )}
                 </View>

@@ -398,6 +398,14 @@ export function useEnhancerPreferences(): EnhancerPreferences {
   );
 }
 
+export function useSettingsLanguage(): SettingsLanguagePreference {
+  return useSyncExternalStore(
+    subscribeEnhancerPreferences,
+    () => getEnhancerPreferences().language,
+    () => getEnhancerPreferences().language,
+  );
+}
+
 export function useEnhancerPreferencesError(): string | null {
   return useSyncExternalStore(
     subscribeEnhancerPreferences,
