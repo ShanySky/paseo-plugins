@@ -27,6 +27,7 @@
     "client/",
     "assets/",
     "index.server.ts",
+    "server/",
     "shared/"
   ],
   "scripts": {
