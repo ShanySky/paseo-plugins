@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -29,6 +29,7 @@ import {
   SESSION_POLICY_MARKER,
   SESSION_POLICY_PROMPT,
   SESSION_POLICY_REFERENCE_PATH,
+  resolveReferenceDocPath,
 } from "../server/session-routing-prompt";
 import {
   SESSION_POLICY_DEFAULTS,
@@ -1122,10 +1123,13 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
   assert(SESSION_POLICY_PROMPT.includes('isolation: "local"'));
   assert(SESSION_POLICY_PROMPT.includes("git worktree add"));
   assert(SESSION_POLICY_PROMPT.includes("同工作区 Paseo 子代理"));
+  assert(SESSION_POLICY_PROMPT.includes("长耗时深度调研分析"));
+  assert(SESSION_POLICY_PROMPT.includes("跨池异构"));
   assert(SESSION_POLICY_PROMPT.includes(".agents/agents/<角色>.md"));
   assert(SESSION_POLICY_PROMPT.includes("invoke_subagent"));
-  assert(SESSION_POLICY_PROMPT.includes("同系列纯只读"));
-  assert(!SESSION_POLICY_PROMPT.includes("仅限短平快只读"));
+  assert(SESSION_POLICY_PROMPT.includes("仅限短平快纯只读快查"));
+  assert(SESSION_POLICY_PROMPT.includes("AGY/Codex 统一"));
+  assert(!SESSION_POLICY_PROMPT.includes("承接同系列纯只读定位与调研"));
   assert(SESSION_POLICY_PROMPT.includes("full-access"));
   assert(SESSION_POLICY_PROMPT.includes("未指定供应商的 Gemini 模型默认走 better-paseo-antigravity"));
   assert(SESSION_POLICY_PROMPT.includes("gemini-4-hydrogen"));
@@ -1133,6 +1137,8 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
   assert(SESSION_POLICY_PROMPT.includes('activeTurnBehavior: "interrupt"'));
   assert(SESSION_POLICY_PROMPT.includes("notifyOnFinish: false"));
   assert(SESSION_POLICY_PROMPT.includes("agentId"));
+  assert(SESSION_POLICY_PROMPT.includes("要求主动回报"));
+  assert(SESSION_POLICY_PROMPT.includes("核查现场"));
   assert(SESSION_POLICY_PROMPT.includes("安全停靠"));
   assert(SESSION_POLICY_PROMPT.includes("maxRuns: 1"));
   assert(!/gemini-helium/i.test(SESSION_POLICY_PROMPT));
@@ -1146,22 +1152,52 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
   // Verify offloaded playbooks exist intact in REFERENCE.md
   const referenceDoc = readFileSync(path.resolve(process.cwd(), "REFERENCE.md"), "utf8");
   assert(referenceDoc.includes("ANTIGRAVITY_CSRF_TOKEN"));
+  assert(referenceDoc.includes("所有长耗时深度调研与分析"));
+  assert(referenceDoc.includes("仅限短平快、纯只读定位与检索"));
+  assert(referenceDoc.includes("AGY 与 Codex 统一口径"));
+  assert(referenceDoc.includes("禁止用于长耗时深度调研与分析"));
+  assert(!referenceDoc.includes("不再以“短平快”一刀切限制耗时"));
   assert(referenceDoc.includes('manage_subagents(Action="list")'));
   assert(referenceDoc.includes("send_message"));
   assert(referenceDoc.includes("剩余事项与恢复入口"));
   assert(referenceDoc.includes("mcp_paseo_create_heartbeat"));
   const overview = readFileSync(path.resolve(process.cwd(), "OVERVIEW.md"), "utf8");
+  assert(overview.includes("long-running deep research/analysis"));
+  assert(overview.includes("quick, read-only lookup/search across both AGY and Codex"));
+  assert(!overview.includes("same-family read-only lookup, research, and analysis"));
   const settings = readFileSync(path.resolve(process.cwd(), "client/settings-screen.tsx"), "utf8");
   for (const source of [SESSION_POLICY_PROMPT, referenceDoc, overview, settings]) {
     for (const rule of [
       "maxRuns: 4", "+4/+8/+12/+16 分钟", "前 3 次零工具纯缓存保活",
       "仅极短确认", "不调工具、不续挂", "第 4 次 +16m 首次实质核查",
-      "小上下文不强制保活", "整批提前核收完即删心跳", "maxRuns: 1", "15–20 分钟",
+      "（含小上下文）", "整批提前核收完即删心跳", "maxRuns: 1", "15–20 分钟",
     ]) {
       assert(source.includes(rule), `缺少心跳指引 ${rule}`);
     }
-    assert(!/maxRuns: 2|\+(9|18)(m| 分钟)/.test(source));
+    assert(!/不含小上下文|小上下文不强制保活/.test(source), "不得保留或弱化小上下文例外");
+    assert(!/maxRuns:\s*2|\+\s*(?:9|18)\s*(?:m|分钟)/.test(source), "不得残留旧 maxRuns: 2 / +9 / +18 规则");
   }
+  const geminiRulePattern = /AGY\s*\/?\s*Gemini[^。\n]*派发 Paseo 子会话[^。\n]*>\s*4\s*(?:m|分钟)[^。\n]*默认[^。\n]*maxRuns:\s*4[^。\n]*（含小上下文）/;
+  for (const shortSource of [SESSION_POLICY_PROMPT, overview, settings]) {
+    const geminiClause = shortSource.match(/AGY\s*\/?\s*Gemini[^\n]*整批提前核收完即删心跳/);
+    assert(geminiClause, "缺少完整 AGY Gemini 心跳指引段落");
+    assert(geminiRulePattern.test(geminiClause[0]), "AGY Gemini 规则缺少“派发 Paseo 子会话 + >4m + 默认 + maxRuns: 4 + （含小上下文）”同句约束");
+    assert(!/(?:>|≤)\s*10\s*(?:m|分钟)/.test(geminiClause[0]), "AGY Gemini 指引段不得残留 >10m / ≤10 分钟旧阈值");
+  }
+  const refOverviewMatch = referenceDoc.match(/- 同一派发会话同一时刻只共用 1 个 `mcp_paseo_create_heartbeat`[^\n]+/);
+  assert(refOverviewMatch, "REFERENCE.md 缺少共用心跳概述句");
+  assert(geminiRulePattern.test(refOverviewMatch[0]), "REFERENCE.md 概述句缺少 AGY Gemini >4 分钟默认 maxRuns: 4（含小上下文）约束");
+  assert(!/(?:>|≤)\s*10\s*(?:m|分钟)/.test(refOverviewMatch[0]), "REFERENCE.md 概述句不得残留 >10 / ≤10 旧阈值");
+  const geminiRefMatch = referenceDoc.match(/- `AGY \/ Gemini`[\s\S]*?(?=\n    - `Codex`)/);
+  assert(geminiRefMatch, "REFERENCE.md 缺少 AGY / Gemini 心跳说明段");
+  const geminiRefSection = geminiRefMatch[0];
+  assert(/预计\s*≤\s*4\s*分钟[^。\n]*maxRuns:\s*1/.test(geminiRefSection), "REFERENCE.md 缺少 ≤4 分钟单次核查说明");
+  assert(
+    /派发 Paseo 子会话且预计\s*>\s*4\s*分钟[^。\n]*\*\*默认\*\*[^。\n]*\*\*`maxRuns: 4`\*\*[^。\n]*（含小上下文）/.test(geminiRefSection),
+    "REFERENCE.md AGY / Gemini 段缺少 >4 分钟默认 maxRuns: 4（含小上下文）约束",
+  );
+  assert(!/(?:>|≤)\s*10\s*(?:m|分钟)/.test(geminiRefSection), "REFERENCE.md AGY / Gemini 段不得残留 >10 / ≤10 旧阈值");
+  assert(referenceDoc.includes("混有异常或待复查项时仅按短间隔单次复查，不直接退避至 15–20 分钟"));
   assert(referenceDoc.includes("59,3,7,11 * * * *"));
   assert(referenceDoc.includes("mcp_paseo_delete_heartbeat"));
   assert(referenceDoc.includes("enableMarkAgentRead"));
@@ -1207,4 +1243,42 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
     }),
     undefined,
   );
+});
+
+test("server/session-routing-prompt: resolves REFERENCE.md safely from PASEO_HOME/config.json in CJS bundles", () => {
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "paseo-policy-ref-"));
+  try {
+    const fakePaseoHome = path.join(tempRoot, "paseo-home");
+    const fakePluginDir = path.join(tempRoot, "installed-plugin");
+    const expectedRef = path.join(fakePluginDir, "REFERENCE.md");
+
+    // Missing config falls back cleanly without throwing
+    assert.equal(resolveReferenceDocPath({ paseoHome: fakePaseoHome }), "REFERENCE.md");
+
+    // Configured plugin directory in PASEO_HOME/config.json resolves readable REFERENCE.md
+    mkdirSync(fakePaseoHome, { recursive: true });
+    mkdirSync(fakePluginDir, { recursive: true });
+    writeFileSync(expectedRef, "# Reference\n", "utf8");
+    writeFileSync(
+      path.join(fakePaseoHome, "config.json"),
+      JSON.stringify({
+        plugins: {
+          "paseo-session-policy": {
+            source: "directory",
+            path: fakePluginDir,
+            enabled: true,
+          },
+        },
+      }),
+      "utf8",
+    );
+
+    assert.equal(resolveReferenceDocPath({ paseoHome: fakePaseoHome }), expectedRef);
+
+    // Non-existent REFERENCE.md in configured dir falls back safely
+    rmSync(expectedRef, { force: true });
+    assert.equal(resolveReferenceDocPath({ paseoHome: fakePaseoHome }), "REFERENCE.md");
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 });

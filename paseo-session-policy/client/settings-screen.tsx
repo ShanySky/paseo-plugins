@@ -52,7 +52,7 @@ export function SessionPolicySettingsScreen({ theme, layout }: PluginSurfaceProp
           />
           <SettingsSwitch
             label="注入会话路由、子代理分流与中断停靠提醒（injectRoutingGuidance）"
-            hint={'仅向非后台交互式会话注入 Paseo 子代理分层分流、固定 activeTurnBehavior: "interrupt" 安全停靠（含 agy manage_subagents revive）、共用心跳（常规 maxRuns: 1）与 mark_agent_read 使用指引。AGY Gemini 预计 >10m 时可用 maxRuns: 4，cron 设在 +4/+8/+12/+16 分钟。前 3 次零工具纯缓存保活，仅极短确认，不调工具、不续挂。第 4 次 +16m 首次实质核查，之后正常推进时退回 maxRuns: 1、每 15–20 分钟巡检。小上下文不强制保活，整批提前核收完即删心跳。'}
+            hint={'仅向非后台交互式会话注入 Paseo 子代理分层分流、固定 activeTurnBehavior: "interrupt" 安全停靠（含 agy manage_subagents revive）、共用心跳（常规 maxRuns: 1）与 mark_agent_read 使用指引。AGY Gemini 派发 Paseo 子会话预计 >4m 时默认用 maxRuns: 4（含小上下文），cron 设在 +4/+8/+12/+16 分钟。前 3 次零工具纯缓存保活，仅极短确认，不调工具、不续挂。第 4 次 +16m 首次实质核查，之后正常推进时退回 maxRuns: 1、每 15–20 分钟巡检。预计 ≤4m 可单查，整批提前核收完即删心跳。'}
             value={values.injectRoutingGuidance}
             disabled={!ready || settings.saving}
             onValueChange={(injectRoutingGuidance) => savePatch({ injectRoutingGuidance })}
