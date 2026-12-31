@@ -1132,7 +1132,8 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
   assert(!SESSION_POLICY_PROMPT.includes("承接同系列纯只读定位与调研"));
   assert(SESSION_POLICY_PROMPT.includes("full-access"));
   assert(SESSION_POLICY_PROMPT.includes("未指定供应商的 Gemini 模型默认走 better-paseo-antigravity"));
-  assert(SESSION_POLICY_PROMPT.includes("gemini-4-hydrogen"));
+  assert(SESSION_POLICY_PROMPT.includes("better-paseo-antigravity/<model>"));
+  assert(!/gemini-4-hydrogen|\bhydrogen\b/i.test(SESSION_POLICY_PROMPT));
   assert(SESSION_POLICY_PROMPT.includes("list_models"));
   assert(SESSION_POLICY_PROMPT.includes('activeTurnBehavior: "interrupt"'));
   assert(SESSION_POLICY_PROMPT.includes("notifyOnFinish: false"));
@@ -1202,7 +1203,9 @@ test("server/policy: injects tiered guidance and mark_agent_read tool idempotent
   assert(referenceDoc.includes("mcp_paseo_delete_heartbeat"));
   assert(referenceDoc.includes("enableMarkAgentRead"));
   assert(referenceDoc.includes("better-paseo-antigravity"));
-  assert(referenceDoc.includes("gemini-4-hydrogen"));
+  assert(referenceDoc.includes("better-paseo-antigravity/<model>"));
+  assert(!/gemini-4-hydrogen|\bhydrogen\b/i.test(referenceDoc));
+  assert(!/gemini-4-hydrogen|\bhydrogen\b/i.test(overview));
   assert(!/gemini-helium/i.test(referenceDoc));
   assert(!/gemini-helium/i.test(overview));
   assert(!/helium/i.test(referenceDoc));

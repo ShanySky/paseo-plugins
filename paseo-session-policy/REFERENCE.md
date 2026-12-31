@@ -26,7 +26,7 @@
 ## 3. 供应商、模型与权限默认策略
 
 - **permission mode 默认值**：创建 Paseo 会话时，除非用户明确指定其他权限模式（如 `default`、`accept-edits`、`plan`、`auto`），`settings.modeId` 默认统一使用 `"full-access"`（若目标供应商不支持该模式，先通过 `mcp_paseo_list_providers` / `mcp_paseo_inspect_provider` 核实）。
-- **Gemini 模型默认供应商**：当用户要求创建 Gemini 系列模型会话且未显式指定其他供应商时，默认统一选用 `Better Paseo Antigravity`（`better-paseo-antigravity`）供应商（不选用 `antigravity`），`settings.modeId` 默认传 `"full-access"`；例如 `hydrogen` 映射为 `"better-paseo-antigravity/gemini-4-hydrogen"`，其余 Gemini 模型的具体 ID 通过 `mcp_paseo_list_models` 核实后按 `better-paseo-antigravity/<model>` 传入；若用户指定了思考强度（如 `low` / `medium` / `high` / `xhigh`），同步写入 `settings.thinkingOptionId`。
+- **Gemini 模型默认供应商**：当用户要求创建 Gemini 系列模型会话且未显式指定其他供应商时，默认统一选用 `Better Paseo Antigravity`（`better-paseo-antigravity`）供应商（不选用 `antigravity`），`settings.modeId` 默认传 `"full-access"`；具体模型 ID 通过 `mcp_paseo_list_profiles` 或 `mcp_paseo_list_models` 核实后按 `better-paseo-antigravity/<model>` 传入；若用户指定了思考强度（如 `low` / `medium` / `high` / `xhigh`），同步写入 `settings.thinkingOptionId`。
 - 其他未确定模型、模式或 Profile 时，先调用 `mcp_paseo_list_providers`、`mcp_paseo_list_models`、`mcp_paseo_inspect_provider` 或 `mcp_paseo_list_profiles` 核实后再创建。
 
 ## 4. `interrupt` 跨会话协作、主动回报与一次性回溯提醒

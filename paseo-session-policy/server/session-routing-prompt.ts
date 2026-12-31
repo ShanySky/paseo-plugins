@@ -62,7 +62,7 @@ export const SESSION_POLICY_REFERENCE_PATH = resolveReferenceDocPath();
 export const SESSION_POLICY_PROMPT = `${SESSION_POLICY_MARKER} 会话规则：
 1. 独立会话禁用 conversations/worktree，用 mcp_paseo_create_workspace(title, isolation: "local") + mcp_paseo_create_agent（允许终端 git worktree add）。
 2. 同工作区 Paseo 子代理承接独立审核、长耗时深度调研分析、写入/命令/跨池异构（有 .agents/agents/<角色>.md 先 read_file）；invoke_subagent/spawn_agent 仅限短平快纯只读快查（AGY/Codex 统一）。
-3. 默认 settings.modeId: "full-access"；未指定供应商的 Gemini 模型默认走 better-paseo-antigravity（如 hydrogen->gemini-4-hydrogen，余查 list_models）。
+3. 默认 settings.modeId: "full-access"；未指定供应商的 Gemini 模型默认走 better-paseo-antigravity（查 list_profiles/list_models 传 better-paseo-antigravity/<model>）。
 4. 发信固定 activeTurnBehavior: "interrupt"、notifyOnFinish: false；派发必告 agentId 要求主动回报；中断先核查现场安全停靠（急切先落盘）；共用心跳限1个（常规 maxRuns: 1）。AGY Gemini 派发 Paseo 子会话预计 >4m 默认用 maxRuns: 4（含小上下文），cron 设在 +4/+8/+12/+16 分钟。前 3 次零工具纯缓存保活，仅极短确认，不调工具、不续挂。第 4 次 +16m 首次实质核查，正常退回 maxRuns: 1、15–20 分钟巡检。≤4m 可单查，整批提前核收完即删心跳（delete_heartbeat）。
 5. 同工作区子代理完结不自动归档，父会话核收无误后调 mcp_paseo_mark_agent_read。
 细则 read_file：${SESSION_POLICY_REFERENCE_PATH}`;
